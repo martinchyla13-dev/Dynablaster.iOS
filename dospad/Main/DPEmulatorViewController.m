@@ -18,32 +18,9 @@
 #import "DPEmulatorViewController.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <GameController/GameController.h>
-#import "DynaControlGeometry.h"
+#import "DynaControlPreferences.h"
 
 static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
-
-typedef NS_ENUM(NSInteger, DynaMovementMode) { DynaFloating, DynaFixed, DynaArrows };
-static NSString * const MovementKey = @"DynaBlaster.Movement";
-static NSString * const StretchKey = @"DynaBlaster.Stretch";
-static NSString * const SizeKey = @"DynaBlaster.StickDiameter";
-static NSString * const OpacityKey = @"DynaBlaster.StickOpacity";
-static NSString * const SensitivityKey = @"DynaBlaster.StickGain";
-static NSString * const DeadZoneKey = @"DynaBlaster.StickDeadZone";
-static NSString * const TravelKey = @"DynaBlaster.StickTravel";
-static NSString * const ZoneKey = @"DynaBlaster.FloatingZone";
-static NSString * const BombSizeKey = @"DynaBlaster.BombSize";
-static NSString * const DetonateSizeKey = @"DynaBlaster.DetonateSize";
-static NSString * const BombOpacityKey = @"DynaBlaster.BombOpacity";
-static NSString * const DetonateOpacityKey = @"DynaBlaster.DetonateOpacity";
-static NSString * const ToolbarOpacityKey = @"DynaBlaster.ToolbarOpacity";
-static NSString * const HapticsKey = @"DynaBlaster.Haptics";
-static NSString * const HideTouchKey = @"DynaBlaster.HideTouchWithController";
-static NSString * const VolumeKey = @"DynaBlaster.Volume";
-
-static NSString *PositionKey(NSInteger index)
-{
-    return [NSString stringWithFormat:@"DynaBlaster.ControlPosition.%ld", (long)index];
-}
 
 @interface DynaOverlay : UIView
 @end
@@ -457,34 +434,8 @@ static NSString *PositionKey(NSInteger index)
 
 - (void)registerControlPreferences
 {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSDictionary *old = [defaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
-    if (!old[MovementKey]) {
-        NSArray *legacy = @[@"DynaBlaster.UseArrows", @"DynaBlaster.JoystickSize",
-                            @"DynaBlaster.JoystickOpacity", @"DynaBlaster.JoystickSensitivity"];
-        BOOL updating = [self containsGameExecutable:self.gameFolder];
-        for (NSString *key in legacy) updating |= old[key] != nil;
-        if (updating) {
-            [defaults setInteger:[old[legacy[0]] boolValue] ? DynaArrows : DynaFixed forKey:MovementKey];
-            [defaults setBool:NO forKey:StretchKey];
-            NSArray *keys = @[SizeKey, OpacityKey, SensitivityKey];
-            NSArray *values = @[@[@88, @112, @136], @[@0.45, @0.72, @1], @[@0.68, @1, @1.73]];
-            for (NSUInteger i = 0; i < keys.count; i++) {
-                NSNumber *selected = old[legacy[i + 1]];
-                if (selected) [defaults setObject:values[i][(NSUInteger)DynaClamp(selected.integerValue, 0, 2)]
-                                           forKey:keys[i]];
-            }
-        } else {
-            [defaults setInteger:DynaFloating forKey:MovementKey];
-            [defaults setBool:YES forKey:StretchKey];
-        }
-    }
-    [defaults registerDefaults:@{
-        MovementKey: @(DynaFloating), StretchKey: @YES, SizeKey: @112, OpacityKey: @0.35,
-        SensitivityKey: @1, DeadZoneKey: @12, TravelKey: @0.9, ZoneKey: @0.48,
-        BombSizeKey: @68, DetonateSizeKey: @60, BombOpacityKey: @0.35, DetonateOpacityKey: @0.35,
-        ToolbarOpacityKey: @0.35, HapticsKey: @0.35, HideTouchKey: @NO, VolumeKey: @1
-    }];
+    DynaRegisterPreferences(NSUserDefaults.standardUserDefaults, NSBundle.mainBundle.bundleIdentifier,
+                            [self containsGameExecutable:self.gameFolder]);
 }
 
 - (CGFloat)preference:(NSString *)key
@@ -651,7 +602,7 @@ static NSString *PositionKey(NSInteger index)
 {
     _editingLayout = YES;
     [self updatePause];
-    DynaOverlay *editor = [[DynaOverlay alloc] init];
+    UIView *editor = [[UIView alloc] init];
     editor.backgroundColor = [UIColor colorWithWhite:0.08 alpha:_running ? 0.42 : 1];
     _layoutEditor = editor;
     [self.view addSubview:editor];
@@ -701,7 +652,7 @@ static NSString *PositionKey(NSInteger index)
 {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     for (NSUInteger i = 0; i < 7; i++) {
-        [defaults removeObjectForKey:PositionKey(i)];
+        [defaults removeObjectForKey:DynaPositionKey(i)];
     }
     for (NSString *key in @[SizeKey, BombSizeKey, DetonateSizeKey]) {
         [defaults removeObjectForKey:key];
@@ -723,7 +674,7 @@ static NSString *PositionKey(NSInteger index)
     CGFloat inset = MAX(index == 4 || index == 5 ? 28 : 22, size / 2) + 4;
     const DynaPoint defaults[] = {{0.08, 0.83}, {0, 1}, {0.08, 1}, {0.16, 1},
                                   {1, 1}, {1, 0.77}, {0, 1}};
-    NSArray *stored = [NSUserDefaults.standardUserDefaults arrayForKey:PositionKey(index)];
+    NSArray *stored = [NSUserDefaults.standardUserDefaults arrayForKey:DynaPositionKey(index)];
     DynaPoint normalized = stored.count == 2 ? (DynaPoint){[stored[0] doubleValue], [stored[1] doubleValue]}
                                             : defaults[index];
     DynaPoint center = DynaControlCenter(normalized, area.width, area.height, inset);
@@ -741,7 +692,7 @@ static NSString *PositionKey(NSInteger index)
     CGFloat h = CGRectGetHeight(_layoutEditor.bounds);
     CGFloat x = DynaClamp((_dragStart.x + translation.x - inset) / MAX(1, w - 2 * inset), 0, 1);
     CGFloat y = DynaClamp((_dragStart.y + translation.y - inset) / MAX(1, h - 2 * inset), 0, 1);
-    [NSUserDefaults.standardUserDefaults setObject:@[@(x), @(y)] forKey:PositionKey(handle.tag)];
+    DynaStorePosition(NSUserDefaults.standardUserDefaults, handle.tag, (DynaPoint){x, y});
     [self.view setNeedsLayout];
 }
 
