@@ -50,6 +50,21 @@ int main()
     assert(altMake == 33 && altBreak > altMake);
     assert(spaceAfterAlt == Input::actionLimit && overlap);
     assert(input.depth() == 0 && keyb.used == 0 && input.dropped == 32);
+    KEYBOARD_ClrBuffer();
+    KEYBOARD_AddKey(KBD_right, true);
+    KEYBOARD_AddKeyWithRepeat(KBD_leftctrl, true, false);
+    KEYBOARD_AddKeyWithRepeat(KBD_rightalt, true, false);
+    KEYBOARD_AddKeyWithRepeat(KBD_leftctrl, false, false);
+    KEYBOARD_AddKeyWithRepeat(KBD_rightalt, false, false);
+    assert(keyb.repeat.key == KBD_right);
+    const unsigned expected[] = {0xe0, 0x4d, 0x1d, 0xe0, 0x38, 0x9d, 0xe0, 0xb8};
+    for (unsigned byte : expected) {
+        assert(scheduled);
+        auto transfer = scheduled;
+        scheduled = nullptr;
+        transfer(0);
+        assert(read_p60(0, 0) == byte);
+    }
     std::printf("Actual keyboard FIFO, simulated 1 ms IRQ reads: admission=%u ms, left Alt read=%u ms, concurrent Space=%u.\n",
                 deadline, altMake, spaceAfterAlt);
 }

@@ -20,6 +20,7 @@
 #import <GameController/GameController.h>
 #import "DynaControlPreferences.h"
 #import "DynaBombAppearance.h"
+#import "DynaGameZIP.h"
 #include "../../dosbox/src/ios/dyna_ios.h"
 
 static NSString * const BombPulseKey = @"DynaBlaster.BombPulse";
@@ -904,7 +905,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
             message:@"Nový import nahradí dosavadní soubory a nastavení DOS hry. Uložené heslo úrovně zůstane dostupné."
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"Zrušit" style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Vybrat složku" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Vybrat složku nebo ZIP" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self presentFolderPicker];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -916,7 +917,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 - (void)presentFolderPicker
 {
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder, UTTypeZIP] asCopy:NO];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }
@@ -943,17 +944,23 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
             NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
             [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *folder) {
                 NSError *copyError = nil;
-                if (![manager copyItemAtURL:folder toURL:staging error:&copyError]) {
+                NSURL *candidate = staging;
+                if ([folder.pathExtension.lowercaseString isEqualToString:@"zip"]) {
+                    candidate = DynaExtractGameZIP(folder, staging);
+                    if (!candidate) failure = @"ZIP se nepodařilo rozbalit nebo v něm nelze jednoznačně najít DYNA.EXE.";
+                } else if (![manager copyItemAtURL:folder toURL:staging error:&copyError]) {
                     failure = copyError.localizedDescription;
-                } else if (![self containsGameExecutable:staging]) {
-                    failure = @"Ve vybrané složce chybí DYNA.EXE. Otevřete složku, která soubor přímo obsahuje.";
-                } else {
+                }
+                if (!failure && ![self containsGameExecutable:candidate]) {
+                    failure = @"Chybí DYNA.EXE. Vyberte složku, která ho přímo obsahuje, nebo ZIP.";
+                }
+                if (!failure) {
                     BOOL installed;
                     if ([manager fileExistsAtPath:destination.path]) {
-                        installed = [manager replaceItemAtURL:destination withItemAtURL:staging
+                        installed = [manager replaceItemAtURL:destination withItemAtURL:candidate
                             backupItemName:nil options:0 resultingItemURL:nil error:&copyError];
                     } else {
-                        installed = [manager moveItemAtURL:staging toURL:destination error:&copyError];
+                        installed = [manager moveItemAtURL:candidate toURL:destination error:&copyError];
                     }
                     if (!installed) {
                         failure = copyError.localizedDescription;

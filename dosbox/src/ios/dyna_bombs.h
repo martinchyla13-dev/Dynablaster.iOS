@@ -22,6 +22,8 @@ int dyna_bomb_fit(const uint32_t *pixels, int w, int h, int tileW, int tileH,
 void dyna_bomb_configure(const uint32_t *photo, int size, const DynaBombSample *samples, size_t count);
 size_t dyna_bomb_copy_frame(uint32_t *buffer, size_t capacity, int *w, int *h);
 void dyna_bomb_capture(void);
+void dyna_bomb_clear_frame(void);
+unsigned dyna_bomb_present_count(void);
 #ifdef __cplusplus
 }
 #endif

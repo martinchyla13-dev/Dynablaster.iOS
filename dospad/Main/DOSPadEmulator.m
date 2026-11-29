@@ -127,6 +127,7 @@ static DOSPadEmulator* _sharedInstance;
         waitingForGameGraphics = NO;
         showedGameGraphics = NO;
         atomic_store(&commandLineReady, false);
+        dyna_bomb_clear_frame();
         dyna_ios_session_start();
         SDL_main(3, argv);
         atomic_store(&commandLineReady, false);

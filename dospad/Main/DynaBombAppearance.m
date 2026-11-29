@@ -225,23 +225,28 @@ static UIImage *ReadPhoto(NSData *data)
     _mask.layer.sublayers = @[shade];
 }
 
-- (void)saveCrop
+static UIImage *CircularCrop(UIImage *source, CGRect area, CGSize drawingSize)
 {
-    if (_side <= 0) return;
-    CGRect area = [_image convertRect:_scroll.bounds fromView:_scroll];
     CGFloat scale = PhotoSize / area.size.width;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = 1;
     format.opaque = NO;
     CGRect circle = CGRectMake(0, 0, PhotoSize, PhotoSize);
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:circle.size format:format];
-    UIImage *result = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [[UIBezierPath bezierPathWithOvalInRect:circle] addClip];
-        [self.source drawInRect:CGRectMake(-area.origin.x*scale, -area.origin.y*scale,
-            self->_image.bounds.size.width*scale, self->_image.bounds.size.height*scale)];
+        [source drawInRect:CGRectMake(-area.origin.x*scale, -area.origin.y*scale,
+            drawingSize.width*scale, drawingSize.height*scale)];
     }];
-    self.completed(result);
 }
+
+- (void)saveCrop
+{
+    if (_side <= 0) return;
+    CGRect area = [_image convertRect:_scroll.bounds fromView:_scroll];
+    self.completed(CircularCrop(self.source, area, _image.bounds.size));
+}
+
 @end
 
 @interface DynaBombCalibration : UIViewController <UIScrollViewDelegate>
@@ -660,6 +665,12 @@ static UIImage *ReadPhoto(NSData *data)
     editor.width = w;
     editor.height = h;
     if (index != NSNotFound) editor.existing = samples[index];
+    else for (NSDictionary *sample in samples) {
+        if ([sample[@"fw"] intValue] == w && [sample[@"fh"] intValue] == h) {
+            editor.existing = sample;
+            break;
+        }
+    }
     __weak DynaBombAppearanceController *weakSelf = self;
     editor.completed = ^BOOL(NSDictionary *sample) {
         NSMutableDictionary *next = Appearance.mutableCopy;
@@ -672,3 +683,34 @@ static UIImage *ReadPhoto(NSData *data)
     [self.navigationController pushViewController:editor animated:YES];
 }
 @end
+
+#if TARGET_OS_SIMULATOR && defined(DYNA_IOS_SIMULATOR_SMOKE)
+BOOL DynaBombPhotoSmoke(void)
+{
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(96, 64)];
+    UIImage *source = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [UIColor.magentaColor setFill];
+        [context fillRect:CGRectMake(0, 0, 96, 64)];
+    }];
+    UIImage *crop = CircularCrop(source, CGRectMake(16, 4, 56, 56), source.size);
+    NSData *png = UIImagePNGRepresentation(crop);
+    NSData *pixels = PhotoPixels(ReadPhoto(png));
+    const uint32_t *rgba = pixels.bytes;
+    if (!rgba || (rgba[0] >> 24) != 0 || (rgba[PhotoSize*(PhotoSize/2)+PhotoSize/2] >> 24) != 255)
+        return NO;
+    NSDictionary *saved = Appearance.copy;
+    NSMutableData *empty = [NSMutableData dataWithLength:16 * 16 * 4];
+    NSMutableData *bomb = empty.mutableCopy;
+    for (int y = 4; y < 12; ++y)
+        for (int x = 5; x < 11; ++x) ((uint32_t *)bomb.mutableBytes)[y*16+x] = 0xff8800ff;
+    NSDictionary *sample = @{@"w":@16, @"h":@16, @"fw":@320, @"fh":@200,
+                             @"x":@0, @"y":@0, @"bomb":bomb, @"empty":empty};
+    if (!SaveAppearance(@{@"photo":png, @"button":@YES, @"game":@NO, @"samples":@[sample]})) return NO;
+    Appearance = nil;
+    Photo = nil;
+    DynaLoadBombAppearance();
+    BOOL restored = DynaBombButtonPhoto() && [Appearance[@"samples"] count] == 1 &&
+                    [Appearance[@"samples"][0][@"bomb"] isEqual:bomb];
+    return SaveAppearance(saved) && restored;
+}
+#endif

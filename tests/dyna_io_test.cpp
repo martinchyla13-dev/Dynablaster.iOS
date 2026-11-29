@@ -34,6 +34,18 @@ int main(int argc, char **argv)
     input.releaseAll();
     input.service(1001, []{return true;}, [&](Key, bool down){ assert(!down); --live; });
     assert(live == 0);
+    for (unsigned duration : {50u, 100u, 200u, 500u}) {
+        Input timing;
+        timing.pulse(control, duration);
+        timing.pulse(rightAlt, duration);
+        unsigned releases = 0;
+        for (unsigned tick = 1; tick <= duration + 1; ++tick)
+            timing.service(tick, []{ return true; }, [&](Key, bool down) {
+                if (down) assert(tick == 1);
+                else { assert(tick == duration + 1); ++releases; }
+            });
+        assert(releases == 2 && timing.depth() == 0);
+    }
     TickHandler *ticks = nullptr;
     for (int i = 0; i < 6; ++i) {
         ticks = new TickHandler{nullptr, ticks};

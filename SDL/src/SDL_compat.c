@@ -43,6 +43,7 @@ static SDL_Surface *SDL_VideoIcon;
 static int SDL_enabled_UNICODE = 0;
 #ifdef IPHONEOS
 extern const Uint32 *dyna_bomb_composite(SDL_Surface *surface);
+extern void dyna_bomb_presented(void);
 static SDL_Texture *SDL_BombTexture;
 static SDL_bool SDL_BombFramePresented;
 #endif
@@ -939,8 +940,9 @@ SDL_UpdateRects(SDL_Surface * screen, int numrects, SDL_Rect * rects)
             if (!SDL_BombTexture)
                 SDL_BombTexture = SDL_CreateTexture(SDL_PIXELFORMAT_ABGR8888,
                     SDL_TEXTUREACCESS_STREAMING, screen->w, screen->h);
-            if (SDL_BombTexture && SDL_UpdateTexture(SDL_BombTexture, &full, custom, screen->w * 4) == 0) {
-                SDL_RenderCopy(SDL_BombTexture, &full, &full);
+            if (SDL_BombTexture && SDL_UpdateTexture(SDL_BombTexture, &full, custom, screen->w * 4) == 0 &&
+                SDL_RenderCopy(SDL_BombTexture, &full, &full) == 0) {
+                dyna_bomb_presented();
                 SDL_RenderPresent();
                 SDL_BombFramePresented = SDL_TRUE;
                 return;

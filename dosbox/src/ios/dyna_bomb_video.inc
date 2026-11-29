@@ -13,12 +13,23 @@ std::mutex frameMutex;
 std::vector<uint32_t> rawFrame;
 int rawW, rawH;
 std::vector<uint32_t> composition;
+std::atomic<bool> compositorRefresh{false};
+std::atomic<unsigned> paintedFrames{0};
 
 bool copySurface(SDL_Surface *surface, std::vector<uint32_t> &dest)
 {
 	if (!surface || !surface->pixels || surface->w < 1 || surface->h < 1 ||
 	    surface->w > 1280 || surface->h > 1024) return false;
 	dest.resize(size_t(surface->w) * surface->h);
+	const auto *format = surface->format;
+	if (!format->palette) {
+		const Uint32 code = SDL_MasksToPixelFormatEnum(format->BitsPerPixel, format->Rmask,
+			format->Gmask, format->Bmask, format->Amask);
+		if (code != SDL_PIXELFORMAT_UNKNOWN &&
+		    SDL_ConvertPixels(surface->w, surface->h, code, surface->pixels, surface->pitch,
+		                      SDL_PIXELFORMAT_ABGR8888, dest.data(), surface->w*4) == 0)
+			return true;
+	}
 	SDL_Surface *rgba = SDL_CreateRGBSurfaceFrom(dest.data(), surface->w, surface->h, 32,
 		surface->w * 4, 0xff, 0xff00, 0xff0000, 0);
 	if (!rgba) return false;
@@ -70,6 +81,7 @@ extern "C" void dyna_bomb_configure(const uint32_t *photo, int size, const DynaB
 		if (!configured->samples.empty()) next = std::move(configured);
 	}
 	std::atomic_store(&bombAppearance, std::move(next));
+	compositorRefresh.store(true, std::memory_order_release);
 }
 
 extern "C" void dyna_bomb_capture()
@@ -105,4 +117,14 @@ extern "C" const uint32_t *dyna_bomb_composite(SDL_Surface *surface)
 		changed |= dyna::composite(composition.data(), surface->w, surface->h, sample,
 		                            appearance->photo.data(), appearance->size);
 	return changed ? composition.data() : nullptr;
+}
+
+extern "C" void dyna_bomb_presented() { ++paintedFrames; }
+extern "C" unsigned dyna_bomb_present_count() { return paintedFrames.load(); }
+extern "C" void dyna_bomb_clear_frame()
+{
+	const std::lock_guard<std::mutex> lock(frameMutex);
+	rawFrame.clear();
+	rawW = rawH = 0;
+	paintedFrames = 0;
 }

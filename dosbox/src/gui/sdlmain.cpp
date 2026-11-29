@@ -132,8 +132,12 @@ extern "C" int SDL_SendKeyboardKey(int index, Uint8 keyState, SDL_scancode scanc
 extern "C" void dyna_ios_legacy_key(int scancode, int pressed)
 {
 	const std::lock_guard<std::mutex> lock(inputMutex);
-	if (inputActive)
+	if (inputActive) {
 		SDL_SendKeyboardKey(0, pressed ? SDL_PRESSED : SDL_RELEASED, static_cast<SDL_scancode>(scancode));
+		if (scancode == SDL_SCANCODE_ESCAPE || scancode == SDL_SCANCODE_RETURN)
+			traceEvent("UI ms=%llu source=menu scancode=%d %s", static_cast<unsigned long long>(ms()),
+			           scancode, pressed ? "down" : "up");
+	}
 }
 
 static dyna::Key dynaKey(int scancode)
@@ -160,6 +164,8 @@ extern "C" int dyna_ios_game_key(int scancode, int pressed)
 	if (inputActive) {
 		gameInput.submit(key, pressed != 0);
 		publishInput();
+		traceEvent("UI ms=%llu scancode=%d %s queue=%u", static_cast<unsigned long long>(ms()),
+		           scancode, pressed ? "down" : "up", queues.load());
 	}
 	return 1;
 }
@@ -2309,6 +2315,8 @@ void GFX_Events() {
 #ifdef IPHONEOS
 	dospad_should_pause();
 	if (stopRequested.load()) throw 1;
+	if (compositorRefresh.exchange(false) && sdl.surface && sdl.desktop.type == SCREEN_SURFACE)
+		SDL_Flip(sdl.surface);
 	serviceGameInput();
 #endif
 
