@@ -135,7 +135,8 @@ final class BombSprites {
 
     int replace(int[] pixels, int width, int height, Rect[] matched) {
         int count = 0;
-        for (Sample sample : samples) {
+        for (int index = 0; index < samples.size(); index++) {
+            Sample sample = samples.get(index);
             if (sample.frameWidth != width || sample.frameHeight != height) continue;
             int anchorX = sample.anchor % sample.width, anchorY = sample.anchor / sample.width;
             for (int y = sample.gridY; y + sample.height <= height; y += sample.height) {

@@ -69,3 +69,18 @@ vlákno, aby změny zvukové trasy nezdržely emulaci.
 GitHub Actions spouští nejméně třicet minut opakovaných dotyků v emulátoru.
 Test střídá dlouhé držení směru, pokládání a odpal, nabídku s pauzou,
 přechod na pozadí a dočasné odpojení zvukového výstupu v ladicím sestavení.
+
+## Fotografie na herní ploše
+
+V **Nastavení → Vlastní vzhled bomby** vyber fotografii a ulož kruhový ořez.
+Polož bombu, ustup z jejího políčka a dej pauzu. Pak ve stejném nastavení
+zvol **Naučit stav bomby**. V zastaveném snímku označ celé políčko s bombou
+od okraje k okraji a klepni na prázdné políčko se stejným podkladem. Pro další
+fáze blikání postup zopakuj se stejnou velikostí a zarovnáním. Na nový import
+herních souborů potřebuješ novou kalibraci.
+
+DOSBox posílá hotové snímky VGA. Aplikace používá přesnou shodu celého
+políčka v naučené mřížce. U shody obnoví zobrazený prázdný podklad a vykreslí
+fotografii. Nepoznané fáze, jiný podklad a překryté objekty zůstávají
+vykreslené DOSBoxem. Nastavení **Použít ve hře** a **Použít jako tlačítko**
+fungují samostatně a ukládají se s fotografií a vzorky do interního úložiště.

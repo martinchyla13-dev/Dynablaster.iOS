@@ -220,10 +220,12 @@ public final class DosSmoke extends Instrumentation {
             return raw[0] != null && raw[0].getPixel(39, 7) == 0xffff5555;
         }));
         BombSprites samples = new BombSprites(getTargetContext());
-        samples.add(raw[0], new android.graphics.Rect(32, 0, 48, 16),
-            new android.graphics.Rect(16, 0, 32, 16));
-        samples.add(raw[0], new android.graphics.Rect(64, 0, 80, 16),
-            new android.graphics.Rect(16, 0, 32, 16));
+        BombTileSelection[] selections = new BombTileSelection[2];
+        runOnMainSync(() -> {
+            selections[0] = selectFixtureTile(raw[0], 32);
+            selections[1] = selectFixtureTile(raw[0], 64);
+        });
+        for (BombTileSelection selected : selections) samples.add(raw[0], selected.bomb, selected.empty);
         activity.getSharedPreferences("ovladani", 0).edit().putBoolean("useBombInGame", true).commit();
         runOnMainSync(() -> findGame(activity.getWindow().getDecorView()).setFieldBombPhoto(saved, samples));
         assertFieldPhotoDrawn();
@@ -233,6 +235,26 @@ public final class DosSmoke extends Instrumentation {
         await("Hra přijímá dotyk po obnovení vzhledu", () -> onUi(activity::canTouch));
         assertBombPhotoDrawn();
         assertFieldPhotoDrawn();
+    }
+
+    private BombTileSelection selectFixtureTile(android.graphics.Bitmap frame, int left) {
+        BombTileSelection selector = new BombTileSelection(activity, frame, () -> {});
+        int width = frame.getWidth(), height = frame.getHeight();
+        selector.layout(0, 0, width, height);
+        selector.draw(new android.graphics.Canvas(android.graphics.Bitmap.createBitmap(
+            width, height, android.graphics.Bitmap.Config.ARGB_8888)));
+        sendTileTouch(selector, MotionEvent.ACTION_DOWN, left, 0);
+        sendTileTouch(selector, MotionEvent.ACTION_UP, left + 16, 16);
+        sendTileTouch(selector, MotionEvent.ACTION_DOWN, 24, 8);
+        sendTileTouch(selector, MotionEvent.ACTION_UP, 24, 8);
+        return selector;
+    }
+
+    private static void sendTileTouch(BombTileSelection selector, int action, int x, int y) {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent event = MotionEvent.obtain(now, now, action, x, y, 0);
+        selector.onTouchEvent(event);
+        event.recycle();
     }
 
     private void assertFieldPhotoDrawn() {
