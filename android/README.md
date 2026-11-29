@@ -11,7 +11,7 @@ Verze 1.0 pro Android 10 a novější. Balíček má identifikátor
 2. Aplikace data zkopíruje do interního úložiště a spustí hru. Při dalším
    otevření načte uloženou kopii.
 3. Položte prst do levé části herního obrazu a táhněte. Dalším prstem můžete
-   použít **Bomba** (mezerník) nebo **Odpálit** (Alt). K dispozici jsou i pevná
+   použít **Bomba** (mezerník) nebo **Odpálit** (výchozí levý Ctrl). K dispozici jsou i pevná
    páčka a klasické šipky.
 4. Šipka uprostřed horní hrany otevírá **Pauza**, **Heslo**, **Enter**, **Esc**
    a **Nastavení**. Pro zadání uloženého hesla otevřete ve hře obrazovku
@@ -53,9 +53,9 @@ jsou dostupné pod [BSD 3-Clause](licenses/MAME-BSD-3-Clause.txt).
 
 ## Diagnostika hraní
 
-Sestavení 2 zachovává pro dálkový odpal levý Alt. Při sebrání herního
+Od sestavení 5 je pro dálkový odpal výchozí levý Ctrl. Mapování lze změnit v nastavení. Při sebrání herního
 detonátoru čekají bomby na ruční odpal. Klávesnici DOSu dostává stisk i
-uvolnění Altu a samostatné vstupy pro směr a mezerník. Testovací program
+uvolnění zvolené klávesy a samostatné vstupy pro směr a mezerník. Testovací program
 sleduje přijaté kódy přímo v obsluze přerušení DOS klávesnice.
 
 Logcat pod značkou `DynaHealth` průběžně zaznamenává stáří odezvy hlavního
