@@ -73,6 +73,7 @@
 
 #define MAX_HISTORY_ITEMS 20
 
+void dospad_set_volume(int percent);
 void dospad_pause();
 void dospad_resume();
 extern int SDL_SendKeyboardKey(int index, Uint8 state, SDL_scancode scancode);
