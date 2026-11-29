@@ -8,6 +8,7 @@
 static const int PhotoSize = 256;
 static NSMutableDictionary *Appearance;
 static UIImage *Photo;
+static NSString * const InvalidatedCalibrationKey = @"DynaBlaster.InvalidatedCalibration";
 
 static NSURL *AppearanceURL(void)
 {
@@ -64,7 +65,9 @@ void DynaLoadBombAppearance(void)
     if (!Appearance) {
         Appearance = [NSMutableDictionary dictionaryWithContentsOfURL:AppearanceURL()] ?:
             [@{@"button": @NO, @"game": @NO, @"samples": @[]} mutableCopy];
-        if (![Appearance[@"samples"] isKindOfClass:NSArray.class]) Appearance[@"samples"] = @[];
+        if (![Appearance[@"samples"] isKindOfClass:NSArray.class] ||
+            [NSUserDefaults.standardUserDefaults boolForKey:InvalidatedCalibrationKey])
+            Appearance[@"samples"] = @[];
         NSData *data = Appearance[@"photo"];
         if ([data isKindOfClass:NSData.class]) Photo = [UIImage imageWithData:data];
         PublishAppearance();
@@ -85,6 +88,7 @@ static BOOL SaveAppearance(NSDictionary *next)
     if (!data || ![NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
         withIntermediateDirectories:YES attributes:nil error:&error] ||
         ![data writeToURL:url options:NSDataWritingAtomic error:&error]) return NO;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:InvalidatedCalibrationKey];
     Appearance = [next mutableCopy];
     Photo = Appearance[@"photo"] ? [UIImage imageWithData:Appearance[@"photo"]] : nil;
     PublishAppearance();
@@ -98,8 +102,8 @@ void DynaResetBombCalibration(void)
     NSMutableDictionary *next = Appearance.mutableCopy;
     next[@"samples"] = @[];
     if (!SaveAppearance(next)) {
-        // A new game must never use samples belonging to the previous copy.
-        [NSFileManager.defaultManager removeItemAtURL:AppearanceURL() error:nil];
+        // Preserve the photo even if the appearance file cannot be rewritten.
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:InvalidatedCalibrationKey];
         Appearance = next;
         PublishAppearance();
     }

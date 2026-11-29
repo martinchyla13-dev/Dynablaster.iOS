@@ -284,7 +284,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     _status.textAlignment = NSTextAlignmentCenter;
     _status.numberOfLines = 0;
 
-    _importButton = [self buttonWithTitle:@"Importovat složku hry" action:@selector(pickGameFolder)];
+    _importButton = [self buttonWithTitle:@"Importovat hru (složka nebo ZIP)" action:@selector(pickGameFolder)];
     _playButton = [self buttonWithTitle:@"Hrát" action:@selector(play)];
     _homeSettingsButton = [self buttonWithTitle:@"Nastavení" action:@selector(showSettings)];
     _home = [[UIStackView alloc] initWithArrangedSubviews:@[title, _status, _importButton, _playButton, _homeSettingsButton]];
@@ -778,6 +778,10 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     for (NSUInteger i = 0; i < titles.count; i++) {
         if ((i < 4 && mode != DynaArrows) || (i == 6 && mode == DynaArrows)) continue;
         UIButton *handle = [self buttonWithTitle:titles[i] action:NULL];
+        if (i == 4 && DynaBombButtonPhoto()) {
+            handle.configuration = _bomb.configuration;
+            handle.accessibilityLabel = @"Poloha tlačítka Bomba";
+        }
         if (i == 6 && mode == DynaFloating) {
             UIButtonConfiguration *configuration = handle.configuration;
             configuration.title = @"Pevná páčka";
@@ -889,11 +893,11 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 {
     BOOL imported = [self containsGameExecutable:self.gameFolder];
     _status.text = _importing ? @"Kopíruji soubory…" :
-        (imported ? @"Hra je připravena ke spuštění." : @"Vyberte složku s původními DOS soubory a DYNA.EXE.");
+        (imported ? @"Hra je připravena ke spuštění." : @"Vyberte složku nebo ZIP s původními DOS soubory a DYNA.EXE.");
     _playButton.hidden = !imported;
     _playButton.enabled = !_importing;
     UIButtonConfiguration *configuration = _importButton.configuration;
-    configuration.title = imported ? @"Nahradit složku hry" : @"Importovat složku hry";
+    configuration.title = imported ? @"Nahradit složku hry" : @"Importovat hru (složka nebo ZIP)";
     _importButton.configuration = configuration;
     _importButton.enabled = !_importing;
 }
@@ -945,7 +949,9 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
             [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *folder) {
                 NSError *copyError = nil;
                 NSURL *candidate = staging;
-                if ([folder.pathExtension.lowercaseString isEqualToString:@"zip"]) {
+                NSNumber *isDirectory = nil;
+                [folder getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
+                if (!isDirectory.boolValue && [folder.pathExtension.lowercaseString isEqualToString:@"zip"]) {
                     candidate = DynaExtractGameZIP(folder, staging);
                     if (!candidate) failure = @"ZIP se nepodařilo rozbalit nebo v něm nelze jednoznačně najít DYNA.EXE.";
                 } else if (![manager copyItemAtURL:folder toURL:staging error:&copyError]) {

@@ -37,6 +37,12 @@ int main()
     assert(selected.x <= 37 && selected.x + selected.w > 42);
     assert(!dyna::snap(-1, 6, w, h, tw, th, 0, 0, selected));
 
+    std::vector<uint32_t> grid(128 * 96);
+    for (int y = 0; y < 96; ++y)
+        for (int x = 0; x < 128; ++x)
+            grid[y*128+x] = 0xff000000u | unsigned((x%16) + 32*(y%16));
+    assert(dyna::estimate(grid.data(), 128, 96, true) == 16);
+    assert(dyna::estimate(grid.data(), 128, 96, false) == 16);
     auto result = frame;
     const uint32_t photo[4] = {0, photoColor, photoColor, photoColor};
     assert(dyna::composite(result.data(), w, h, a, photo, 2));
