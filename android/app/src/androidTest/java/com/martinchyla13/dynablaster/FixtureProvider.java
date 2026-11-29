@@ -32,7 +32,7 @@ public final class FixtureProvider extends ContentProvider {
             File cache = new File(getContext().getCacheDir(), name);
             android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(
                 360, 240, android.graphics.Bitmap.Config.ARGB_8888);
-            image.eraseColor(android.graphics.Color.MAGENTA);
+            image.eraseColor(0xffcc2288);
             try (var output = new FileOutputStream(cache)) {
                 if (!image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                     throw new IOException("PNG fixture");

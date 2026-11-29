@@ -205,7 +205,7 @@ public final class DosSmoke extends Instrumentation {
         android.graphics.Bitmap saved = store.load();
         require(saved != null && saved.getWidth() == 256 && saved.getHeight() == 256, "Velikost ořezu");
         require(saved.getPixel(0, 0) == android.graphics.Color.TRANSPARENT, "Průhledný roh PNG");
-        require(saved.getPixel(128, 128) == android.graphics.Color.MAGENTA, "Střed fotografie");
+        require(saved.getPixel(128, 128) == 0xffcc2288, "Střed fotografie");
         await("Náhled po uložení", () -> clickActiveWindow("Hotovo"));
         await("Návrat do hry se vzhledem bomby", () -> onUi(activity::canTouch));
         assertBombPhotoDrawn();
@@ -235,8 +235,8 @@ public final class DosSmoke extends Instrumentation {
             int bare = screenshot.getPixel(x, y);
             prefs.edit().putFloat("bombAlpha", alpha).apply();
             require(decorated != bare, "Fotografie chybí na tlačítku.");
-            int expectedRed = Math.round((bare >> 16 & 255) * (1 - alpha) + 255 * alpha);
-            int expectedGreen = Math.round((bare >> 8 & 255) * (1 - alpha));
+            int expectedRed = Math.round((bare >> 16 & 255) * (1 - alpha) + 204 * alpha);
+            int expectedGreen = Math.round((bare >> 8 & 255) * (1 - alpha) + 34 * alpha);
             require(Math.abs((decorated >> 16 & 255) - expectedRed) <= 2 &&
                 Math.abs((decorated >> 8 & 255) - expectedGreen) <= 2,
                 "Fotografie nedodržela uloženou průhlednost tlačítka.");
