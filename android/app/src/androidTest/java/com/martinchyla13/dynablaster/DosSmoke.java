@@ -21,6 +21,7 @@ public final class DosSmoke extends Instrumentation {
     private int generation = -1;
     private long down;
     private long stressMs;
+    private int timers;
     private static final int[] ALT_COUNTS = {0xff5555, 0xff55ff, 0xffff55, 0xffffff};
 
     @Override public void onCreate(Bundle args) {
@@ -90,6 +91,13 @@ public final class DosSmoke extends Instrumentation {
         await("VGA 320×200 a modré pozadí", () -> color(.05f) == 0x5555ff);
         await("PCM vzorky PC speakeru v AAudio", NativeDos::audioReady);
         await("Výchozí pruh počítadla bez stisku kláves", () -> color(.55f) == 0xff55ff);
+        String health = NativeDos.diagnostics();
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile("timers=([0-9]+)").matcher(health);
+        require(match.find(), "V diagnostice chybí počet obsluh časovače.");
+        int currentTimers = Integer.parseInt(match.group(1));
+        require(currentTimers > 0, "Chybí obsluhy DOS časovače.");
+        if (timers == 0) timers = currentTimers;
+        require(currentTimers == timers, "Při restartu se změnil počet obsluh časovače: " + health);
     }
 
     private float[] controlPoints() {

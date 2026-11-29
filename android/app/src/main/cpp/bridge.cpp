@@ -26,6 +26,8 @@
 #include "DynaControlGeometry.h"
 #include "platform.h"
 bool dosKeyboardHasRoom();
+unsigned dosTimerHandlerCount();
+void clearDosTimerHandlers();
 void clearDosShell();
 void clearDosPrograms();
 void clearDosVirtualDrive();
@@ -41,7 +43,7 @@ std::array<bool, KBD_LAST> held{};
 std::array<Bitu, KBD_LAST> releaseAt{}, nextPress{};
 KBD_KEYS desiredDirection = KBD_NONE, liveDirection = KBD_NONE;
 std::atomic<Uint32> lastLoop{0}, lastVideo{0};
-std::atomic<unsigned> framesWritten{0}, keysSent{0}, inputDrops{0};
+std::atomic<unsigned> framesWritten{0}, keysSent{0}, inputDrops{0}, timerHandlers{0};
 std::atomic<bool> waiting{false};
 std::atomic<bool> stopping{false}, suspended{false}, flush{false};
 std::vector<jint> backBuffer, frame;
@@ -236,7 +238,7 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(prepare)(JNIEnv *, jclass) {
     nextPress.fill(0);
     desiredDirection = liveDirection = KBD_NONE;
     lastLoop = lastVideo = SDL_GetTicks();
-    framesWritten = keysSent = inputDrops = 0;
+    framesWritten = keysSent = inputDrops = timerHandlers = 0;
     waiting = false;
 #ifndef NDEBUG
     suppressAudioOutputForTest(false);
@@ -255,6 +257,9 @@ extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(run)(JNIEnv *env, jclass, jstring 
     env->ReleaseStringUTFChars(path, chars);
     const char *argv[] = {"dyna", nullptr};
     CommandLine cmd(1, argv);
+    struct TickCleanup {
+        ~TickCleanup() { clearDosTimerHandlers(); }
+    } tickCleanup;
     Config config(&cmd);
     control = &config;
     const char *error = nullptr;
@@ -266,6 +271,7 @@ extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(run)(JNIEnv *env, jclass, jstring 
         DOSBOX_Init();
         configure(config, game);
         config.Init();
+        timerHandlers = dosTimerHandlerCount();
         config.StartUp();
     } catch (const StopSession &) {
     } catch (const char *message) {
@@ -349,10 +355,10 @@ extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(diagnostics)(JNIEnv *env, jclass) 
     audioDiagnostics(callbacks, drops, underruns);
     char buffer[256];
     snprintf(buffer, sizeof(buffer),
-        "DOS age=%ums VGA age=%ums frames=%u keys=%u inputDrops=%u pauseRequested=%d waiting=%d "
+        "DOS age=%ums VGA age=%ums frames=%u keys=%u inputDrops=%u timers=%u pauseRequested=%d waiting=%d "
         "audioActive=%d callbacks=%u pcmDrops=%u underruns=%u",
         now - lastLoop.load(), now - lastVideo.load(), framesWritten.load(),
-        keysSent.load(), inputDrops.load(), suspended.load(), waiting.load(),
+        keysSent.load(), inputDrops.load(), timerHandlers.load(), suspended.load(), waiting.load(),
         audioActive(), callbacks, drops, underruns);
     return env->NewStringUTF(buffer);
 }

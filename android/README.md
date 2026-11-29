@@ -59,7 +59,7 @@ uvolnění Altu a samostatné vstupy pro směr a mezerník. Testovací program
 sleduje přijaté kódy přímo v obsluze přerušení DOS klávesnice.
 
 Logcat pod značkou `DynaHealth` průběžně zaznamenává stáří odezvy hlavního
-vlákna, zobrazeného a vyrobeného snímku, obsluhy DOS smyčky a počty vstupů,
+vlákna, zobrazeného a vyrobeného snímku, obsluhy DOS smyčky a počty časovačů, vstupů,
 výpadků bufferu, zvukových callbacků a velikost nativní haldy. Při pauze
 signalizuje `waiting=1` očekávané čekání DOSu. Statický herní obraz může
 zvýšit stáří snímku při běžící smyčce DOSu. Značka `DynaAudio` hlásí
