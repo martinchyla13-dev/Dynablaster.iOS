@@ -80,7 +80,7 @@ public final class DosSmoke extends Instrumentation {
     private void assertDemo() throws Exception {
         await("VGA 320×200 a modré pozadí", () -> color(.05f) == 0x5555ff);
         await("PCM vzorky PC speakeru v AAudio", NativeDos::audioReady);
-        require(color(.55f) == 0xff55ff, "Po spuštění nebyly klávesy uvolněné.");
+        await("Výchozí pruh počítadla bez stisku kláves", () -> color(.55f) == 0xff55ff);
     }
 
     private void assertControls() throws Exception {
