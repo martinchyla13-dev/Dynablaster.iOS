@@ -27,6 +27,13 @@ static inline DynaRect DynaGameRect(double width, double height, int stretch)
     return (DynaRect){(width - w) / 2, (height - h) / 2, w, h};
 }
 
+static inline DynaRect DynaFloatingZone(DynaRect game, double widthFraction)
+{
+    // Start below the top controls and leave space for the system gesture at the bottom.
+    return (DynaRect){game.x, game.y + 38, game.width * widthFraction,
+                      fmax(0, game.height - 46)};
+}
+
 static inline DynaPoint DynaLimitOffset(DynaPoint offset, double radius)
 {
     double distance = hypot(offset.x, offset.y);

@@ -44,6 +44,10 @@ int main(void)
     assert(stretched.x == 0 && stretched.y == 0 && stretched.width == 840 && stretched.height == 390);
     DynaRect original = DynaGameRect(840, 390, 0);
     assert(original.width == 520 && original.height == 390 && original.x == 160 && original.y == 0);
+    DynaRect zone = DynaFloatingZone(original, 0.5);
+    assert(zone.x == 160 && zone.y == 38 && zone.width == 260 && zone.height == 344);
+    zone = DynaFloatingZone(stretched, 0.5);
+    assert(zone.x == 0 && zone.width == 420);
     original = DynaGameRect(320, 400, 0);
     assert(original.width == 320 && original.height == 240 && original.x == 0 && original.y == 80);
 

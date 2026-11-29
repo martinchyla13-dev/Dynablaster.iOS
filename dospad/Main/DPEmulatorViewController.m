@@ -295,6 +295,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     _controls.hidden = YES;
     [self.view addSubview:_controls];
     _movement = [[DynaOverlay alloc] init];
+    _movement.clipsToBounds = YES;
     [_controls addSubview:_movement];
 
     _joystick = [[DynaJoystick alloc] initWithFrame:CGRectZero];
@@ -1129,9 +1130,9 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     _controls.frame = safe;
     _movement.frame = _controls.bounds;
     _joystick.frame = _movement.bounds;
-    CGFloat zoneWidth = area.width * [self preference:ZoneKey];
-    // Give the home gesture breathing room and keep new touches below the game HUD.
-    _joystick.startingArea = CGRectMake(0, 38, zoneWidth, MAX(0, area.height - 46));
+    DynaRect game = DynaGameRect(area.width, area.height, [self preference:StretchKey] != 0);
+    DynaRect zone = DynaFloatingZone(game, [self preference:ZoneKey]);
+    _joystick.startingArea = CGRectMake(zone.x, zone.y, zone.width, zone.height);
     CGRect fixed = [self controlFrame:6 inSize:area];
     _joystick.fixedCenter = CGPointMake(CGRectGetMidX(fixed), CGRectGetMidY(fixed));
     [_joystick refresh];
