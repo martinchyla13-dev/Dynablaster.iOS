@@ -533,6 +533,16 @@ static void MIXER_Mix_NoSound(void) {
 }
 
 
+#ifdef IPHONEOS
+#include <atomic>
+static std::atomic<int> dospadVolume(100);
+
+extern "C" void dospad_set_volume(int percent)
+{
+    dospadVolume.store(percent < 0 ? 0 : (percent > 100 ? 100 : percent), std::memory_order_relaxed);
+}
+#endif
+
 #define INDEX_SHIFT_LOCAL 14
 
 static void SDLCALL MIXER_CallBack(void * /*userdata*/, Uint8 *stream, int len) {
@@ -641,6 +651,14 @@ static void SDLCALL MIXER_CallBack(void * /*userdata*/, Uint8 *stream, int len) 
 			pos++;
 		}
 	}
+#ifdef IPHONEOS
+	int volume = dospadVolume.load(std::memory_order_relaxed);
+	if (volume != 100) {
+		for (Bit16s *sampleOut = (Bit16s *)stream; sampleOut != output; ++sampleOut) {
+			*sampleOut = (Bit16s)((*sampleOut * volume) / 100);
+		}
+	}
+#endif
 }
 
 #undef INDEX_SHIFT_LOCAL

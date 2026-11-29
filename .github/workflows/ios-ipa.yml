@@ -15,6 +15,11 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Test joystick and layout geometry
+        run: |
+          set -euo pipefail
+          cc -std=c99 -Wall -Wextra -Werror tests/dyna_controls_test.c -lm -o "$RUNNER_TEMP/dyna_controls_test"
+          "$RUNNER_TEMP/dyna_controls_test"
       - name: Build iPhone Release
         run: |
           set -euo pipefail

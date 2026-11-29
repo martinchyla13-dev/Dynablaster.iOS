@@ -6,9 +6,16 @@ Nativní aplikace pro iPhone s iOS 15 a novějším spouští původní DOS verz
 
 1. V aplikaci Soubory připravte rozbalenou složku DOS verze hry. Soubor `DYNA.EXE` musí být přímo v ní, společně s ostatními soubory vaší kopie hry.
 2. Otevřete aplikaci, vyberte **Importovat složku hry** a označte připravenou složku. Aplikace vytvoří vlastní lokální kopii.
-3. Klepněte na **Hrát**. Na šířku ovládáte pohyb joystickem vlevo. Druhým prstem můžete současně stisknout **Bomba** (mezerník) nebo **Odpálit** (Alt). Tlačítka ↵ a Esc slouží k ovládání nabídek. V **Nastavení ovládání** na úvodní obrazovce nebo přes ozubené kolo ve hře lze upravit velikost, neprůhlednost a citlivost joysticku nebo přejít na šipky. Nastavení se ukládá automaticky.
-4. **Pauza** zastaví emulaci i zvuk. Emulace se pozastaví také při přepnutí do jiné aplikace.
-5. Kód zobrazený hrou můžete uložit přes **Heslo**. Až budete chtít pokračovat, otevřete ve hře položku **PASSWORD**, klepněte na **Heslo → Zadat do hry** a potvrďte pomocí ↵ podle nabídky hry. Dodávaný DOSBox neumí ukládat celý stav rozehrané úrovně.
+3. Klepněte na **Hrát**. V plovoucím režimu položte prst do levé části obrazu a táhněte. Páčka se objeví pod prstem a při uvolnění zmizí. Dalšími prsty můžete držet nebo opakovaně mačkat **Bomba** (mezerník) a **Odpálit** (Alt).
+4. Úchyt nahoře lze klepnutím nebo tahem otevřít a zavřít. Lišta obsahuje **Pauza**, **Heslo**, **Enter**, **Esc** a **Nastavení**. Hra se pozastaví i při přechodu aplikace do pozadí.
+5. Kód zobrazený hrou si uložte přes **Heslo**. Pro pokračování otevřete ve hře položku **PASSWORD**, použijte **Heslo → Zadat do hry** a potvrďte přes Enter podle nabídky hry. Dodávaný DOSBox nepodporuje uložení úplného stavu emulace a aplikace takové snímky neukládá.
+
+## Ovládání a rozložení
+
+- Nastavení nabízí plovoucí joystick, pevnou páčku nebo šipky. Nové instalace začínají plovoucím joystickem a roztažením na celou bezpečnou plochu. Režim 4:3 je dostupný v nabídce herního obrazu. Oba režimy zobrazují celý výstup emulátoru.
+- V **Upravit rozložení** přetáhněte jednotlivé prvky do požadované polohy. **Obnovit polohy** vrátí jejich výchozí umístění. Plovoucí joystick vzniká v místě dotyku. Jeho aktivní oblast lze rozšířit nebo zúžit a polohu pevné páčky lze nastavit samostatně.
+- Bluetooth ovladač s rozšířeným profilem Apple GameController používá směrový kříž nebo levou páčku k pohybu. Tlačítko A pokládá bombu, B odpaluje, X odpovídá Enteru, Y klávese Esc a Menu přepíná pauzu. V nastavení lze při připojení ovladače skrýt dotykové ovládání.
+- Nastavení velikosti, neprůhlednosti, citlivosti, mrtvé zóny, výchylky, haptiky i hlasitosti se ukládá v zařízení. Nulová neprůhlednost joysticku skryje kresbu páčky a ponechá její aktivní oblast.
 
 ## Sestavení a instalace
 

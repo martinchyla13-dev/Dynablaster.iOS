@@ -17,140 +17,166 @@
  */
 #import "DPEmulatorViewController.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <GameController/GameController.h>
+#import "DynaControlGeometry.h"
 
 static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 
-static NSString * const JoystickArrowsKey = @"DynaBlaster.UseArrows";
-static NSString * const JoystickSizeKey = @"DynaBlaster.JoystickSize";
-static NSString * const JoystickOpacityKey = @"DynaBlaster.JoystickOpacity";
-static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivity";
+typedef NS_ENUM(NSInteger, DynaMovementMode) { DynaFloating, DynaFixed, DynaArrows };
+static NSString * const MovementKey = @"DynaBlaster.Movement";
+static NSString * const StretchKey = @"DynaBlaster.Stretch";
+static NSString * const SizeKey = @"DynaBlaster.StickDiameter";
+static NSString * const OpacityKey = @"DynaBlaster.StickOpacity";
+static NSString * const SensitivityKey = @"DynaBlaster.StickGain";
+static NSString * const DeadZoneKey = @"DynaBlaster.StickDeadZone";
+static NSString * const TravelKey = @"DynaBlaster.StickTravel";
+static NSString * const ZoneKey = @"DynaBlaster.FloatingZone";
+static NSString * const BombSizeKey = @"DynaBlaster.BombSize";
+static NSString * const DetonateSizeKey = @"DynaBlaster.DetonateSize";
+static NSString * const BombOpacityKey = @"DynaBlaster.BombOpacity";
+static NSString * const DetonateOpacityKey = @"DynaBlaster.DetonateOpacity";
+static NSString * const ToolbarOpacityKey = @"DynaBlaster.ToolbarOpacity";
+static NSString * const HapticsKey = @"DynaBlaster.Haptics";
+static NSString * const HideTouchKey = @"DynaBlaster.HideTouchWithController";
+static NSString * const VolumeKey = @"DynaBlaster.Volume";
+
+static NSString *PositionKey(NSInteger index)
+{
+    return [NSString stringWithFormat:@"DynaBlaster.ControlPosition.%ld", (long)index];
+}
+
+@interface DynaOverlay : UIView
+@end
+@implementation DynaOverlay
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == self ? nil : hit;
+}
+@end
+
+@interface DynaActionButton : UIButton
+@end
+@implementation DynaActionButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+    CGFloat radius = MAX(28, CGRectGetWidth(self.bounds) / 2);
+    return hypot(point.x - CGRectGetMidX(self.bounds), point.y - CGRectGetMidY(self.bounds)) <= radius;
+}
+@end
 
 @interface DynaJoystick : UIView
 @property (nonatomic, copy) void (^directionChanged)(SDL_scancode direction);
+@property (nonatomic) BOOL floating;
+@property (nonatomic) CGFloat diameter;
+@property (nonatomic) CGFloat opacity;
+@property (nonatomic) CGFloat sensitivity;
 @property (nonatomic) CGFloat deadZone;
+@property (nonatomic) CGFloat travel;
+@property (nonatomic) CGRect startingArea;
+@property (nonatomic) CGPoint fixedCenter;
+- (void)refresh;
 - (void)reset;
 @end
 
 @implementation DynaJoystick {
+    UIView *_base;
     UIView *_knob;
-    CGPoint _offset;
-    SDL_scancode _direction;
+    CGPoint _origin;
     UITouch *_activeTouch;
+    DynaDirection _direction;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
 {
     if ((self = [super initWithFrame:frame])) {
-        self.userInteractionEnabled = YES;
-        self.exclusiveTouch = NO;
-        self.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
-        self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.46].CGColor;
-        self.layer.borderWidth = 1;
+        self.multipleTouchEnabled = YES;
+        _base = [[UIView alloc] init];
+        _base.userInteractionEnabled = NO;
+        _base.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
+        _base.layer.borderColor = UIColor.whiteColor.CGColor;
+        _base.layer.borderWidth = 1;
+        [self addSubview:_base];
         _knob = [[UIView alloc] init];
-        _knob.backgroundColor = [UIColor colorWithRed:0.33 green:0.76 blue:0.74 alpha:1];
         _knob.userInteractionEnabled = NO;
-        [self addSubview:_knob];
-        self.accessibilityLabel = @"Směrový joystick";
+        _knob.backgroundColor = [UIColor colorWithRed:0.33 green:0.76 blue:0.74 alpha:1];
+        [_base addSubview:_knob];
     }
     return self;
 }
 
-- (void)layoutSubviews
-{
-    [super layoutSubviews];
-    CGFloat diameter = CGRectGetWidth(self.bounds);
-    CGFloat knobSize = diameter * 0.44;
-    self.layer.cornerRadius = diameter / 2;
-    _knob.bounds = CGRectMake(0, 0, knobSize, knobSize);
-    _knob.layer.cornerRadius = knobSize / 2;
-    [self positionKnob];
-}
-
-- (void)positionKnob
-{
-    _knob.center = CGPointMake(CGRectGetMidX(self.bounds) + _offset.x,
-                               CGRectGetMidY(self.bounds) + _offset.y);
-}
-
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
 {
-    CGFloat radius = CGRectGetWidth(self.bounds) / 2;
-    return hypot(point.x - radius, point.y - radius) <= radius;
+    if (_floating) return CGRectContainsPoint(_startingArea, point);
+    return hypot(point.x - _fixedCenter.x, point.y - _fixedCenter.y) <= _diameter / 2;
 }
 
-- (void)updateFromTouch:(UITouch *)touch
+- (void)refresh
 {
-    CGFloat radius = CGRectGetWidth(self.bounds) / 2;
-    CGPoint point = [touch locationInView:self];
-    CGFloat dx = point.x - radius;
-    CGFloat dy = point.y - radius;
-    CGFloat distance = hypot(dx, dy);
-    CGFloat travel = radius * 0.51;
-    CGFloat scale = distance > travel ? travel / distance : 1;
-    _offset = CGPointMake(dx * scale, dy * scale);
-
-    SDL_scancode direction = SDL_SCANCODE_UNKNOWN;
-    CGFloat threshold = self.deadZone * radius;
-    if (_direction != SDL_SCANCODE_UNKNOWN) {
-        threshold *= 0.76;
-    }
-    if (distance > threshold) {
-        // A small bias toward the held axis avoids chatter near a diagonal.
-        BOOL horizontal = _direction == SDL_SCANCODE_LEFT || _direction == SDL_SCANCODE_RIGHT;
-        BOOL vertical = _direction == SDL_SCANCODE_UP || _direction == SDL_SCANCODE_DOWN;
-        horizontal = fabs(dx) * (horizontal ? 1.15 : 1) >= fabs(dy) * (vertical ? 1.15 : 1);
-        direction = horizontal ? (dx < 0 ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT)
-                               : (dy < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN);
-    }
-    [self positionKnob];
-    [self updateDirection:direction];
+    _base.hidden = _floating && !_activeTouch;
+    _base.alpha = _opacity;
+    _base.bounds = CGRectMake(0, 0, _diameter, _diameter);
+    _base.layer.cornerRadius = _diameter / 2;
+    _base.center = _activeTouch ? _origin : _fixedCenter;
+    CGFloat knob = _diameter * 0.42;
+    _knob.bounds = CGRectMake(0, 0, knob, knob);
+    _knob.layer.cornerRadius = knob / 2;
+    if (!_activeTouch) [self showOffset:(DynaPoint){0, 0}];
 }
 
-- (void)updateDirection:(SDL_scancode)direction
+- (void)showOffset:(DynaPoint)offset
 {
-    if (direction != _direction) {
-        _direction = direction;
-        if (self.directionChanged) {
-            self.directionChanged(direction);
-        }
-    }
+    double radius = (_diameter - CGRectGetWidth(_knob.bounds)) / 2 * _travel;
+    DynaPoint visible = DynaLimitOffset(offset, radius);
+    _knob.center = CGPointMake(_diameter / 2 + visible.x, _diameter / 2 + visible.y);
+}
+
+- (void)updateDirection:(DynaDirection)direction
+{
+    if (direction == _direction) return;
+    _direction = direction;
+    const SDL_scancode codes[] = {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+                                  SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
+    if (self.directionChanged) self.directionChanged(codes[direction]);
+}
+
+- (void)updateFromTouch
+{
+    CGPoint point = [_activeTouch locationInView:self];
+    DynaPoint offset = {point.x - _origin.x, point.y - _origin.y};
+    [self showOffset:offset];
+    [self updateDirection:DynaDirectionForOffset(offset, _deadZone, _sensitivity, _direction)];
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    if (!_activeTouch) {
-        _activeTouch = touches.anyObject;
-        [self updateFromTouch:_activeTouch];
-    }
+    if (_activeTouch) return;
+    _activeTouch = touches.anyObject;
+    _origin = _floating ? [_activeTouch locationInView:self] : _fixedCenter;
+    [self refresh];
+    [self updateFromTouch];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    if (_activeTouch && [touches containsObject:_activeTouch]) {
-        [self updateFromTouch:_activeTouch];
-    }
+    if (_activeTouch && [touches containsObject:_activeTouch]) [self updateFromTouch];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    if (_activeTouch && [touches containsObject:_activeTouch]) {
-        [self reset];
-    }
+    if (_activeTouch && [touches containsObject:_activeTouch]) [self reset];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    if (_activeTouch && [touches containsObject:_activeTouch]) {
-        [self reset];
-    }
+    [self touchesEnded:touches withEvent:event];
 }
 
 - (void)reset
 {
     _activeTouch = nil;
-    _offset = CGPointZero;
-    [self positionKnob];
-    [self updateDirection:SDL_SCANCODE_UNKNOWN];
+    [self refresh];
+    [self updateDirection:DynaNeutral];
 }
 
 @end
@@ -165,11 +191,23 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     UIButton *_importButton;
     UIButton *_playButton;
     UIView *_controls;
-    UIView *_directions;
-    UIView *_actions;
+    UIView *_movement;
+    UIStackView *_toolbar;
+    UIButton *_handle;
+    BOOL _toolbarExpanded;
+    UIView *_layoutEditor;
+    NSArray<UIButton *> *_editHandles;
+    CGPoint _dragStart;
+    BOOL _editingLayout;
+    BOOL _showingSettings;
+    GCController *_controller;
+    NSMutableSet<NSNumber *> *_controllerKeys;
+    DynaDirection _controllerDirection;
+    BOOL _controllerMenuDown;
+    BOOL _controllerCancelDown;
     UIButton *_pauseButton;
-    UIButton *_passwordButton;
-    UIButton *_settingsButton;
+    UIButton *_bomb;
+    UIButton *_detonate;
     UIButton *_homeSettingsButton;
     DynaJoystick *_joystick;
     SDL_scancode _joystickKey;
@@ -177,7 +215,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     UIStackView *_loading;
     BOOL _waitingForGameFrame;
     NSUInteger _launchAttempt;
-    NSArray<UIButton *> *_dosButtons;
+    NSArray<UIButton *> *_movementButtons;
     NSMutableSet<NSNumber *> *_heldKeys;
     BOOL _running;
     BOOL _importing;
@@ -199,11 +237,14 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 
     _applicationActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     _heldKeys = [NSMutableSet set];
+    _controllerKeys = [NSMutableSet set];
+    [self registerControlPreferences];
     [self configureHome];
     [self configureControls];
     [self configureLoading];
     [self refreshControlPreferences];
     [self refreshHome];
+    [self observeControllers];
 }
 
 - (UIButton *)buttonWithTitle:(NSString *)title action:(SEL)action
@@ -224,12 +265,16 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 - (UIButton *)keyButton:(NSString *)title label:(NSString *)label
     scancode:(SDL_scancode)scancode inView:(UIView *)parent
 {
-    UIButton *button = [self buttonWithTitle:title action:NULL];
+    BOOL action = scancode == SDL_SCANCODE_SPACE || scancode == SDL_SCANCODE_LALT;
+    UIButton *button = action ? [[DynaActionButton alloc] initWithFrame:CGRectZero]
+                              : [self buttonWithTitle:title action:NULL];
+    if (action) button.configuration = [UIButtonConfiguration filledButtonConfiguration];
     button.accessibilityLabel = label;
+    button.exclusiveTouch = NO;
     button.tag = scancode;
-    [button addTarget:self action:@selector(keyDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [button addTarget:self action:@selector(keyDown:) forControlEvents:UIControlEventTouchDown | (action ? 0 : UIControlEventTouchDragEnter)];
     [button addTarget:self action:@selector(keyUp:) forControlEvents:UIControlEventTouchUpInside |
-        UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+        UIControlEventTouchUpOutside | UIControlEventTouchCancel | (action ? 0 : UIControlEventTouchDragExit)];
     [parent addSubview:button];
     return button;
 }
@@ -248,8 +293,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 
     _importButton = [self buttonWithTitle:@"Importovat složku hry" action:@selector(pickGameFolder)];
     _playButton = [self buttonWithTitle:@"Hrát" action:@selector(play)];
-    _homeSettingsButton = [self buttonWithTitle:@"Nastavení ovládání" action:NULL];
-    _homeSettingsButton.showsMenuAsPrimaryAction = YES;
+    _homeSettingsButton = [self buttonWithTitle:@"Nastavení" action:@selector(showSettings)];
     _home = [[UIStackView alloc] initWithArrangedSubviews:@[title, _status, _importButton, _playButton, _homeSettingsButton]];
     _home.axis = UILayoutConstraintAxisVertical;
     _home.spacing = 8;
@@ -268,60 +312,119 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 
 - (void)configureControls
 {
-    _controls = [[UIView alloc] init];
+    _controls = [[DynaOverlay alloc] init];
     _controls.hidden = YES;
     [self.view addSubview:_controls];
-    _directions = [[UIView alloc] init];
-    [_controls addSubview:_directions];
-    _actions = [[UIView alloc] init];
-    [_controls addSubview:_actions];
+    _movement = [[DynaOverlay alloc] init];
+    [_controls addSubview:_movement];
 
-    UIButton *up = [self keyButton:@"↑" label:@"Nahoru" scancode:SDL_SCANCODE_UP inView:_directions];
-    UIButton *left = [self keyButton:@"←" label:@"Doleva" scancode:SDL_SCANCODE_LEFT inView:_directions];
-    UIButton *down = [self keyButton:@"↓" label:@"Dolů" scancode:SDL_SCANCODE_DOWN inView:_directions];
-    UIButton *right = [self keyButton:@"→" label:@"Doprava" scancode:SDL_SCANCODE_RIGHT inView:_directions];
-    UIButton *bomb = [self keyButton:@"Bomba" label:@"Položit bombu" scancode:SDL_SCANCODE_SPACE inView:_actions];
-    UIButton *detonate = [self keyButton:@"Odpálit" label:@"Odpálit bombu" scancode:SDL_SCANCODE_LALT inView:_actions];
-    UIButton *enter = [self keyButton:@"↵" label:@"Enter" scancode:SDL_SCANCODE_RETURN inView:_actions];
-    UIButton *escape = [self keyButton:@"Esc" label:@"Escape" scancode:SDL_SCANCODE_ESCAPE inView:_actions];
-    _dosButtons = @[up, left, down, right, bomb, detonate, enter, escape];
-    [self styleRoundButton:bomb symbol:@"flame.fill" color:[UIColor colorWithRed:0.65 green:0.23 blue:0.13 alpha:1]];
-    [self styleRoundButton:detonate symbol:@"bolt.fill" color:[UIColor colorWithRed:0.18 green:0.32 blue:0.42 alpha:1]];
-    _bombFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
     _joystick = [[DynaJoystick alloc] initWithFrame:CGRectZero];
     __weak DPEmulatorViewController *weakSelf = self;
     _joystick.directionChanged = ^(SDL_scancode direction) {
         [weakSelf joystickChangedDirection:direction];
     };
+    [_movement addSubview:_joystick];
+
+    UIButton *up = [self keyButton:@"↑" label:@"Nahoru" scancode:SDL_SCANCODE_UP inView:_movement];
+    UIButton *left = [self keyButton:@"←" label:@"Doleva" scancode:SDL_SCANCODE_LEFT inView:_movement];
+    UIButton *down = [self keyButton:@"↓" label:@"Dolů" scancode:SDL_SCANCODE_DOWN inView:_movement];
+    UIButton *right = [self keyButton:@"→" label:@"Doprava" scancode:SDL_SCANCODE_RIGHT inView:_movement];
+    _bomb = [self keyButton:@"Bomba" label:@"Položit bombu" scancode:SDL_SCANCODE_SPACE inView:_movement];
+    _detonate = [self keyButton:@"Odpálit" label:@"Odpálit bombu" scancode:SDL_SCANCODE_LALT inView:_movement];
+    _movementButtons = @[up, left, down, right, _bomb, _detonate];
+    _bombFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
 
     _pauseButton = [self buttonWithTitle:@"Pauza" action:@selector(togglePause)];
-    [_directions addSubview:_pauseButton];
-    _passwordButton = [self buttonWithTitle:@"Heslo" action:@selector(showPassword)];
-    [_directions addSubview:_passwordButton];
-    [_directions addSubview:_joystick];
-    _settingsButton = [self buttonWithTitle:@"⚙" action:NULL];
-    _settingsButton.accessibilityLabel = @"Nastavení ovládání";
-    _settingsButton.showsMenuAsPrimaryAction = YES;
-    [_actions addSubview:_settingsButton];
-    [_settingsButton addTarget:self action:@selector(releaseKeys) forControlEvents:UIControlEventMenuActionTriggered];
+    UIButton *password = [self buttonWithTitle:@"Heslo" action:@selector(showPassword)];
+    UIButton *enter = [self buttonWithTitle:@"Enter" action:@selector(toolbarKey:)];
+    enter.tag = SDL_SCANCODE_RETURN;
+    UIButton *escape = [self buttonWithTitle:@"Esc" action:@selector(toolbarKey:)];
+    escape.tag = SDL_SCANCODE_ESCAPE;
+    UIButton *settings = [self buttonWithTitle:@"Nastavení" action:@selector(showSettings)];
+    _toolbar = [[UIStackView alloc] initWithArrangedSubviews:@[_pauseButton, password, enter, escape, settings]];
+    _toolbar.spacing = 4;
+    _toolbar.distribution = UIStackViewDistributionFillEqually;
+    _toolbar.hidden = YES;
+    [_controls addSubview:_toolbar];
+
+    _handle = [self buttonWithTitle:@"⌄" action:@selector(toggleToolbar)];
+    _handle.accessibilityLabel = @"Herní nabídka";
+    [_controls addSubview:_handle];
+    for (NSNumber *value in @[@(UISwipeGestureRecognizerDirectionDown), @(UISwipeGestureRecognizerDirectionUp)]) {
+        UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipeToolbar:)];
+        swipe.direction = value.unsignedIntegerValue;
+        [_handle addGestureRecognizer:swipe];
+        if (swipe.direction == UISwipeGestureRecognizerDirectionUp) {
+            UISwipeGestureRecognizer *barSwipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipeToolbar:)];
+            barSwipe.direction = swipe.direction;
+            [_toolbar addGestureRecognizer:barSwipe];
+        }
+    }
 }
 
-- (void)styleRoundButton:(UIButton *)button symbol:(NSString *)symbol color:(UIColor *)color
+- (void)styleRoundButton:(UIButton *)button title:(NSString *)title symbol:(NSString *)symbol
+                   color:(UIColor *)color opacity:(CGFloat)opacity
 {
     UIButtonConfiguration *configuration = button.configuration;
     configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    configuration.baseBackgroundColor = color;
-    configuration.image = [UIImage systemImageNamed:symbol];
-    configuration.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
+    configuration.baseBackgroundColor = [color colorWithAlphaComponent:opacity];
+    configuration.baseForegroundColor = [UIColor.whiteColor colorWithAlphaComponent:opacity];
+    configuration.title = opacity > 0 ? title : nil;
+    configuration.image = opacity > 0 ? [UIImage systemImageNamed:symbol] : nil;
+    configuration.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
     configuration.imagePlacement = NSDirectionalRectEdgeTop;
-    configuration.imagePadding = 3;
+    configuration.imagePadding = 2;
     configuration.contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 0, 0);
     configuration.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attributes) {
         NSMutableDictionary *styled = [attributes mutableCopy];
-        styled[NSFontAttributeName] = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        styled[NSFontAttributeName] = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        styled[NSForegroundColorAttributeName] = [UIColor.whiteColor colorWithAlphaComponent:opacity];
         return styled;
     };
     button.configuration = configuration;
+}
+
+- (void)toggleToolbar
+{
+    [self setToolbarExpanded:!_toolbarExpanded animated:YES];
+}
+
+- (void)swipeToolbar:(UISwipeGestureRecognizer *)gesture
+{
+    [self setToolbarExpanded:gesture.direction == UISwipeGestureRecognizerDirectionDown animated:YES];
+}
+
+- (void)setToolbarExpanded:(BOOL)expanded animated:(BOOL)animated
+{
+    if (_toolbarExpanded == expanded) return;
+    [self releaseKeys];
+    _toolbarExpanded = expanded;
+    _movement.userInteractionEnabled = !expanded && ![self emulationSuspended];
+    _toolbar.userInteractionEnabled = expanded;
+    if (expanded) {
+        _toolbar.hidden = NO;
+        _toolbar.alpha = 0;
+        _toolbar.transform = CGAffineTransformMakeTranslation(0, -10);
+    }
+    UIButtonConfiguration *configuration = _handle.configuration;
+    configuration.title = expanded ? @"⌃" : @"⌄";
+    _handle.configuration = configuration;
+    _handle.accessibilityValue = expanded ? @"Rozbalená" : @"Skrytá";
+    [UIView animateWithDuration:animated && !UIAccessibilityIsReduceMotionEnabled() ? 0.18 : 0
+                     animations:^{
+        self->_toolbar.alpha = expanded ? MAX(0.02, [self preference:ToolbarOpacityKey]) : 0;
+        self->_toolbar.transform = expanded ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, -10);
+    } completion:^(BOOL finished) {
+        if (!self->_toolbarExpanded) self->_toolbar.hidden = YES;
+    }];
+}
+
+- (void)toolbarKey:(UIButton *)button
+{
+    [self setToolbarExpanded:NO animated:YES];
+    if (![self emulationSuspended] && _running && !_waitingForGameFrame) {
+        [DOSPadEmulator.sharedInstance sendKey:(int)button.tag];
+    }
 }
 
 - (void)configureLoading
@@ -344,50 +447,289 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     ]];
 }
 
-- (UIMenu *)controlOptions:(NSString *)title key:(NSString *)key titles:(NSArray<NSString *> *)titles
+- (void)registerControlPreferences
 {
-    NSInteger selected = [NSUserDefaults.standardUserDefaults integerForKey:key];
-    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
-    __weak DPEmulatorViewController *weakSelf = self;
-    [titles enumerateObjectsUsingBlock:^(NSString *option, NSUInteger index, BOOL *stop) {
-        UIAction *action = [UIAction actionWithTitle:option image:nil identifier:nil handler:^(UIAction *action) {
-            [weakSelf releaseKeys];
-            [NSUserDefaults.standardUserDefaults setInteger:index forKey:key];
-            [weakSelf refreshControlPreferences];
-        }];
-        action.state = selected == (NSInteger)index ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [actions addObject:action];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *old = [defaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+    if (!old[MovementKey]) {
+        NSArray *legacy = @[@"DynaBlaster.UseArrows", @"DynaBlaster.JoystickSize",
+                            @"DynaBlaster.JoystickOpacity", @"DynaBlaster.JoystickSensitivity"];
+        BOOL updating = [self containsGameExecutable:self.gameFolder];
+        for (NSString *key in legacy) updating |= old[key] != nil;
+        if (updating) {
+            [defaults setInteger:[old[legacy[0]] boolValue] ? DynaArrows : DynaFixed forKey:MovementKey];
+            [defaults setBool:NO forKey:StretchKey];
+            NSArray *keys = @[SizeKey, OpacityKey, SensitivityKey];
+            NSArray *values = @[@[@88, @112, @136], @[@0.45, @0.72, @1], @[@0.68, @1, @1.73]];
+            for (NSUInteger i = 0; i < keys.count; i++) {
+                NSNumber *selected = old[legacy[i + 1]];
+                if (selected) [defaults setObject:values[i][(NSUInteger)DynaClamp(selected.integerValue, 0, 2)]
+                                           forKey:keys[i]];
+            }
+        } else {
+            [defaults setInteger:DynaFloating forKey:MovementKey];
+            [defaults setBool:YES forKey:StretchKey];
+        }
+    }
+    [defaults registerDefaults:@{
+        MovementKey: @(DynaFloating), StretchKey: @YES, SizeKey: @112, OpacityKey: @0.35,
+        SensitivityKey: @1, DeadZoneKey: @12, TravelKey: @0.9, ZoneKey: @0.48,
+        BombSizeKey: @68, DetonateSizeKey: @60, BombOpacityKey: @0.35, DetonateOpacityKey: @0.35,
+        ToolbarOpacityKey: @0.35, HapticsKey: @0.35, HideTouchKey: @NO, VolumeKey: @1
     }];
-    return [UIMenu menuWithTitle:title children:actions];
 }
 
-- (NSInteger)controlPreference:(NSString *)key
+- (CGFloat)preference:(NSString *)key
 {
-    return MAX(0, MIN(2, [NSUserDefaults.standardUserDefaults integerForKey:key]));
+    return [NSUserDefaults.standardUserDefaults doubleForKey:key];
 }
 
 - (void)refreshControlPreferences
 {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{
-        JoystickSizeKey: @1, JoystickOpacityKey: @1, JoystickSensitivityKey: @1
-    }];
-    BOOL arrows = [NSUserDefaults.standardUserDefaults boolForKey:JoystickArrowsKey];
-    _joystick.hidden = arrows;
-    for (NSUInteger index = 0; index < 4; index++) {
-        _dosButtons[index].hidden = !arrows;
+    NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:MovementKey];
+    _joystick.floating = mode == DynaFloating;
+    _joystick.hidden = mode == DynaArrows;
+    for (NSUInteger i = 0; i < 4; i++) {
+        UIButton *arrow = _movementButtons[i];
+        arrow.hidden = mode != DynaArrows;
+        arrow.alpha = 0.35;
     }
-    const CGFloat opacity[] = {0.45, 0.72, 1};
-    const CGFloat deadZone[] = {0.38, 0.26, 0.15};
-    _joystick.alpha = opacity[[self controlPreference:JoystickOpacityKey]];
-    _joystick.deadZone = deadZone[[self controlPreference:JoystickSensitivityKey]];
-    UIMenu *menu = [UIMenu menuWithTitle:@"Ovládání" children:@[
-        [self controlOptions:@"Pohyb" key:JoystickArrowsKey titles:@[@"Joystick", @"Šipky"]],
-        [self controlOptions:@"Velikost joysticku" key:JoystickSizeKey titles:@[@"Malá", @"Střední", @"Velká"]],
-        [self controlOptions:@"Neprůhlednost joysticku" key:JoystickOpacityKey titles:@[@"45 %", @"72 %", @"100 %"]],
-        [self controlOptions:@"Citlivost joysticku" key:JoystickSensitivityKey titles:@[@"Nízká", @"Střední", @"Vysoká"]]
+    _joystick.diameter = [self preference:SizeKey];
+    _joystick.opacity = [self preference:OpacityKey];
+    _joystick.sensitivity = [self preference:SensitivityKey];
+    _joystick.deadZone = [self preference:DeadZoneKey];
+    _joystick.travel = [self preference:TravelKey];
+    [self styleRoundButton:_bomb title:@"Bomba" symbol:@"flame.fill"
+                     color:[UIColor colorWithRed:0.65 green:0.23 blue:0.13 alpha:1]
+                   opacity:[self preference:BombOpacityKey]];
+    [self styleRoundButton:_detonate title:@"Odpálit" symbol:@"bolt.fill"
+                     color:[UIColor colorWithRed:0.18 green:0.32 blue:0.42 alpha:1]
+                   opacity:[self preference:DetonateOpacityKey]];
+    _toolbar.alpha = _toolbarExpanded ? MAX(0.02, [self preference:ToolbarOpacityKey]) : 0;
+    _handle.alpha = 0.35;
+    _movement.hidden = [self preference:HideTouchKey] && _controller != nil;
+    dospad_set_volume((int)lround([self preference:VolumeKey] * 100));
+    [self.view setNeedsLayout];
+}
+
+- (void)addSliderTo:(UIStackView *)form title:(NSString *)title key:(NSString *)key
+                min:(float)minimum max:(float)maximum unit:(NSString *)unit
+{
+    UILabel *label = [[UILabel alloc] init];
+    label.text = title;
+    label.numberOfLines = 0;
+    UISlider *slider = [[UISlider alloc] init];
+    slider.minimumValue = minimum;
+    slider.maximumValue = maximum;
+    slider.value = [self preference:key];
+    slider.accessibilityLabel = title;
+    UILabel *value = [[UILabel alloc] init];
+    value.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightRegular];
+    value.textAlignment = NSTextAlignmentRight;
+    value.textColor = UIColor.secondaryLabelColor;
+    BOOL percentage = [unit isEqualToString:@"%"];
+    NSString *(^format)(float) = ^NSString *(float v) {
+        return percentage ? [NSString stringWithFormat:@"%.0f %%", v * 100] :
+                            [NSString stringWithFormat:@"%.0f %@", v, unit];
+    };
+    value.text = format(slider.value);
+    slider.accessibilityValue = value.text;
+    __weak DPEmulatorViewController *weakSelf = self;
+    __weak UISlider *weakSlider = slider;
+    [slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        float v = weakSlider.value;
+        [NSUserDefaults.standardUserDefaults setFloat:v forKey:key];
+        value.text = format(v);
+        weakSlider.accessibilityValue = value.text;
+        [weakSelf refreshControlPreferences];
+    }] forControlEvents:UIControlEventValueChanged];
+    UIStackView *heading = [[UIStackView alloc] initWithArrangedSubviews:@[label, value]];
+    heading.spacing = 10;
+    [value setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [form addArrangedSubview:heading];
+    [form addArrangedSubview:slider];
+}
+
+- (void)addOptionsTo:(UIStackView *)form title:(NSString *)title key:(NSString *)key
+             options:(NSArray<NSString *> *)options
+{
+    UILabel *label = [[UILabel alloc] init];
+    label.text = title;
+    UISegmentedControl *control = [[UISegmentedControl alloc] initWithItems:options];
+    control.selectedSegmentIndex = [NSUserDefaults.standardUserDefaults integerForKey:key];
+    control.accessibilityLabel = title;
+    __weak DPEmulatorViewController *weakSelf = self;
+    __weak UISegmentedControl *weakControl = control;
+    [control addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        [NSUserDefaults.standardUserDefaults setInteger:weakControl.selectedSegmentIndex forKey:key];
+        [weakSelf refreshControlPreferences];
+    }] forControlEvents:UIControlEventValueChanged];
+    [form addArrangedSubview:label];
+    [form addArrangedSubview:control];
+}
+
+- (void)showSettings
+{
+    _showingSettings = YES;
+    [self updatePause];
+    UIViewController *page = [[UIViewController alloc] init];
+    page.title = @"Nastavení";
+    page.view.backgroundColor = UIColor.systemBackgroundColor;
+    page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Hotovo"
+        style:UIBarButtonItemStyleDone target:self action:@selector(closeSettings)];
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [page.view addSubview:scroll];
+    UIStackView *form = [[UIStackView alloc] init];
+    form.axis = UILayoutConstraintAxisVertical;
+    form.spacing = 9;
+    form.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:form];
+    UILayoutGuide *safe = page.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [form.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],
+        [form.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-20],
+        [form.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
+        [form.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-36],
+        [form.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:18],
+        [form.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-18]
     ]];
-    _homeSettingsButton.menu = menu;
-    _settingsButton.menu = menu;
+    [self addOptionsTo:form title:@"Herní obraz" key:StretchKey options:@[@"Původní poměr 4:3", @"Celá bezpečná plocha"]];
+    [self addOptionsTo:form title:@"Pohyb" key:MovementKey options:@[@"Plovoucí", @"Pevný", @"Šipky"]];
+    [self addSliderTo:form title:@"Velikost joysticku" key:SizeKey min:72 max:160 unit:@"bodů"];
+    [self addSliderTo:form title:@"Neprůhlednost joysticku" key:OpacityKey min:0 max:1 unit:@"%"];
+    [self addSliderTo:form title:@"Citlivost joysticku" key:SensitivityKey min:0.5 max:2 unit:@"%"];
+    [self addSliderTo:form title:@"Mrtvá zóna" key:DeadZoneKey min:0 max:50 unit:@"bodů"];
+    [self addSliderTo:form title:@"Maximální výchylka páčky" key:TravelKey min:0.2 max:1 unit:@"%"];
+    [self addSliderTo:form title:@"Šířka levé aktivní oblasti" key:ZoneKey min:0.2 max:0.65 unit:@"%"];
+    [self addSliderTo:form title:@"Velikost tlačítka Bomba" key:BombSizeKey min:44 max:112 unit:@"bodů"];
+    [self addSliderTo:form title:@"Neprůhlednost tlačítka Bomba" key:BombOpacityKey min:0 max:1 unit:@"%"];
+    [self addSliderTo:form title:@"Velikost tlačítka Odpálit" key:DetonateSizeKey min:44 max:112 unit:@"bodů"];
+    [self addSliderTo:form title:@"Neprůhlednost tlačítka Odpálit" key:DetonateOpacityKey min:0 max:1 unit:@"%"];
+    [self addSliderTo:form title:@"Neprůhlednost horní lišty" key:ToolbarOpacityKey min:0.2 max:1 unit:@"%"];
+    [self addSliderTo:form title:@"Haptika při položení bomby (0 % vypne)" key:HapticsKey min:0 max:1 unit:@"%"];
+    [self addSliderTo:form title:@"Hlasitost hry" key:VolumeKey min:0 max:1 unit:@"%"];
+    [self addOptionsTo:form title:@"Dotyková tlačítka s připojeným ovladačem" key:HideTouchKey
+               options:@[@"Zobrazit", @"Skrýt"]];
+    [form addArrangedSubview:[self buttonWithTitle:@"Upravit rozložení" action:@selector(editFromSettings)]];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:page];
+    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+
+- (void)closeSettings
+{
+    [self dismissViewControllerAnimated:YES completion:^{
+        self->_showingSettings = NO;
+        [self setToolbarExpanded:NO animated:YES];
+        [self updatePause];
+    }];
+}
+
+- (void)editFromSettings
+{
+    [self dismissViewControllerAnimated:YES completion:^{
+        self->_showingSettings = NO;
+        [self setToolbarExpanded:NO animated:NO];
+        [self startLayoutEditor];
+    }];
+}
+
+- (void)startLayoutEditor
+{
+    _editingLayout = YES;
+    [self updatePause];
+    DynaOverlay *editor = [[DynaOverlay alloc] init];
+    editor.backgroundColor = [UIColor colorWithWhite:0.08 alpha:_running ? 0.42 : 1];
+    _layoutEditor = editor;
+    [self.view addSubview:editor];
+
+    NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:MovementKey];
+    NSArray *titles = @[@"↑", @"←", @"↓", @"→", @"Bomba", @"Odpálit", @"Páčka"];
+    NSMutableArray<UIButton *> *handles = [NSMutableArray array];
+    for (NSUInteger i = 0; i < titles.count; i++) {
+        if ((i < 4 && mode != DynaArrows) || (i == 6 && mode == DynaArrows)) continue;
+        UIButton *handle = [self buttonWithTitle:titles[i] action:NULL];
+        if (i == 6 && mode == DynaFloating) {
+            UIButtonConfiguration *configuration = handle.configuration;
+            configuration.title = @"Pevná páčka";
+            handle.configuration = configuration;
+        }
+        handle.tag = i;
+        handle.exclusiveTouch = YES;
+        [handle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveLayoutControl:)]];
+        [editor addSubview:handle];
+        [handles addObject:handle];
+    }
+    _editHandles = handles;
+    UIButton *done = [self buttonWithTitle:@"Hotovo" action:@selector(stopLayoutEditor)];
+    UIButton *reset = [self buttonWithTitle:@"Obnovit polohy" action:@selector(resetLayout)];
+    UIStackView *bar = [[UIStackView alloc] initWithArrangedSubviews:@[reset, done]];
+    bar.spacing = 8;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [editor addSubview:bar];
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.centerXAnchor constraintEqualToAnchor:editor.centerXAnchor],
+        [bar.topAnchor constraintEqualToAnchor:editor.topAnchor],
+        [bar.heightAnchor constraintEqualToConstant:44]
+    ]];
+    [self.view setNeedsLayout];
+}
+
+- (void)stopLayoutEditor
+{
+    [_layoutEditor removeFromSuperview];
+    _layoutEditor = nil;
+    _editHandles = nil;
+    _editingLayout = NO;
+    [self updatePause];
+}
+
+- (void)resetLayout
+{
+    for (NSUInteger i = 0; i < 7; i++) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:PositionKey(i)];
+    }
+    [self.view setNeedsLayout];
+}
+
+- (CGFloat)controlSize:(NSInteger)index
+{
+    if (index == 4) return [self preference:BombSizeKey];
+    if (index == 5) return [self preference:DetonateSizeKey];
+    if (index == 6) return [self preference:SizeKey];
+    return 44;
+}
+
+- (CGRect)controlFrame:(NSInteger)index inSize:(CGSize)area
+{
+    CGFloat size = [self controlSize:index];
+    CGFloat inset = MAX(index == 4 || index == 5 ? 28 : 22, size / 2) + 4;
+    const DynaPoint defaults[] = {{0.08, 0.83}, {0, 1}, {0.08, 1}, {0.16, 1},
+                                  {1, 1}, {1, 0.77}, {0, 1}};
+    NSArray *stored = [NSUserDefaults.standardUserDefaults arrayForKey:PositionKey(index)];
+    DynaPoint normalized = stored.count == 2 ? (DynaPoint){[stored[0] doubleValue], [stored[1] doubleValue]}
+                                            : defaults[index];
+    DynaPoint center = DynaControlCenter(normalized, area.width, area.height, inset);
+    return CGRectMake(center.x - size / 2, center.y - size / 2, size, size);
+}
+
+- (void)moveLayoutControl:(UIPanGestureRecognizer *)gesture
+{
+    UIView *handle = gesture.view;
+    if (gesture.state == UIGestureRecognizerStateBegan) _dragStart = handle.center;
+    CGPoint translation = [gesture translationInView:_layoutEditor];
+    CGFloat size = [self controlSize:handle.tag];
+    CGFloat inset = MAX(handle.tag == 4 || handle.tag == 5 ? 28 : 22, size / 2) + 4;
+    CGFloat w = CGRectGetWidth(_layoutEditor.bounds);
+    CGFloat h = CGRectGetHeight(_layoutEditor.bounds);
+    CGFloat x = DynaClamp((_dragStart.x + translation.x - inset) / MAX(1, w - 2 * inset), 0, 1);
+    CGFloat y = DynaClamp((_dragStart.y + translation.y - inset) / MAX(1, h - 2 * inset), 0, 1);
+    [NSUserDefaults.standardUserDefaults setObject:@[@(x), @(y)] forKey:PositionKey(handle.tag)];
     [self.view setNeedsLayout];
 }
 
@@ -565,6 +907,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     _home.hidden = NO;
     _controls.hidden = YES;
     self.screenView.hidden = YES;
+    [self setToolbarExpanded:NO animated:NO];
     [self refreshHome];
 }
 
@@ -584,12 +927,12 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 - (BOOL)pressKey:(SDL_scancode)scancode
 {
     NSNumber *code = @(scancode);
-    if (!_running || _waitingForGameFrame || _paused || _editingPassword ||
-        !_applicationActive || [_heldKeys containsObject:code]) {
+    if (!_running || _waitingForGameFrame || [self emulationSuspended] || _toolbarExpanded || [_heldKeys containsObject:code]) {
         return NO;
     }
     [_heldKeys addObject:code];
-    [DOSPadEmulator.sharedInstance sendKey:scancode pressed:YES];
+    if (![_controllerKeys containsObject:code])
+        [DOSPadEmulator.sharedInstance sendKey:scancode pressed:YES];
     return YES;
 }
 
@@ -597,7 +940,8 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 {
     NSNumber *code = @(scancode);
     if ([_heldKeys containsObject:code]) {
-        [DOSPadEmulator.sharedInstance sendKey:scancode pressed:NO];
+        if (![_controllerKeys containsObject:code])
+            [DOSPadEmulator.sharedInstance sendKey:scancode pressed:NO];
         [_heldKeys removeObject:code];
     }
 }
@@ -606,8 +950,11 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 {
     SDL_scancode scancode = (SDL_scancode)button.tag;
     if ([self pressKey:scancode] && scancode == SDL_SCANCODE_SPACE) {
-        [_bombFeedback impactOccurred];
-        [_bombFeedback prepare];
+        CGFloat intensity = [self preference:HapticsKey];
+        if (intensity > 0) {
+            [_bombFeedback impactOccurredWithIntensity:intensity];
+            [_bombFeedback prepare];
+        }
     }
 }
 
@@ -622,7 +969,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     _joystickKey = SDL_SCANCODE_UNKNOWN;
     if (direction == SDL_SCANCODE_UNKNOWN) {
         for (NSUInteger index = 0; index < 4; index++) {
-            [self releaseKey:(SDL_scancode)_dosButtons[index].tag];
+            [self releaseKey:(SDL_scancode)_movementButtons[index].tag];
         }
     } else if ([self pressKey:direction]) {
         _joystickKey = direction;
@@ -632,10 +979,92 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 - (void)releaseKeys
 {
     [_joystick reset];
-    for (NSNumber *code in _heldKeys) {
+    NSMutableSet<NSNumber *> *keys = [_heldKeys mutableCopy];
+    [keys unionSet:_controllerKeys];
+    for (NSNumber *code in keys) {
         [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:NO];
     }
     [_heldKeys removeAllObjects];
+    [_controllerKeys removeAllObjects];
+    _controllerDirection = DynaNeutral;
+}
+
+- (void)observeControllers
+{
+    NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
+    [notifications addObserver:self selector:@selector(controllersChanged:)
+                          name:GCControllerDidConnectNotification object:nil];
+    [notifications addObserver:self selector:@selector(controllersChanged:)
+                          name:GCControllerDidDisconnectNotification object:nil];
+    [self controllersChanged:nil];
+}
+
+- (void)controllersChanged:(NSNotification *)notification
+{
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self controllersChanged:notification]; });
+        return;
+    }
+    GCController *available = nil;
+    for (GCController *controller in GCController.controllers) {
+        if (controller.extendedGamepad) {
+            available = controller;
+            if (controller == _controller) break;
+        }
+    }
+    if (available == _controller) return;
+    [self releaseKeys];
+    _controller.extendedGamepad.valueChangedHandler = nil;
+    _controller = available;
+    _controllerMenuDown = NO;
+    _controllerCancelDown = NO;
+    available.handlerQueue = dispatch_get_main_queue();
+    __weak DPEmulatorViewController *weakSelf = self;
+    available.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *pad, GCControllerElement *element) {
+        [weakSelf updateGamepad:pad];
+    };
+    [self refreshControlPreferences];
+}
+
+- (void)updateGamepad:(GCExtendedGamepad *)pad
+{
+    if (pad != _controller.extendedGamepad || !_running || _waitingForGameFrame) return;
+
+    BOOL menu = pad.buttonMenu.isPressed;
+    BOOL cancel = pad.buttonY.isPressed;
+    BOOL menuPressed = menu && !_controllerMenuDown;
+    BOOL cancelPressed = cancel && !_controllerCancelDown;
+    _controllerMenuDown = menu;
+    _controllerCancelDown = cancel;
+    if (!_applicationActive || _showingSettings || _editingLayout || _editingPassword) return;
+    if (menuPressed) {
+        [self togglePause];
+        return;
+    }
+    if (_paused || _toolbarExpanded) return;
+    if (cancelPressed) [DOSPadEmulator.sharedInstance sendKey:SDL_SCANCODE_ESCAPE];
+
+    DynaPoint offset = {pad.dpad.xAxis.value, -pad.dpad.yAxis.value};
+    if (offset.x == 0 && offset.y == 0) {
+        offset = (DynaPoint){pad.leftThumbstick.xAxis.value, -pad.leftThumbstick.yAxis.value};
+    }
+    _controllerDirection = DynaDirectionForOffset(offset, 0.23, 1, _controllerDirection);
+    const SDL_scancode directions[] = {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+                                       SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
+    NSMutableSet<NSNumber *> *next = [NSMutableSet set];
+    if (_controllerDirection != DynaNeutral) [next addObject:@(directions[_controllerDirection])];
+    if (pad.buttonA.isPressed) [next addObject:@(SDL_SCANCODE_SPACE)];
+    if (pad.buttonB.isPressed) [next addObject:@(SDL_SCANCODE_LALT)];
+    if (pad.buttonX.isPressed) [next addObject:@(SDL_SCANCODE_RETURN)];
+    for (NSNumber *key in _controllerKeys) {
+        if (![next containsObject:key] && ![_heldKeys containsObject:key])
+            [DOSPadEmulator.sharedInstance sendKey:key.intValue pressed:NO];
+    }
+    for (NSNumber *key in next) {
+        if (![_controllerKeys containsObject:key] && ![_heldKeys containsObject:key])
+            [DOSPadEmulator.sharedInstance sendKey:key.intValue pressed:YES];
+    }
+    [_controllerKeys setSet:next];
 }
 
 - (void)setApplicationActive:(BOOL)active
@@ -647,22 +1076,25 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 - (void)togglePause
 {
     _paused = !_paused;
+    [self setToolbarExpanded:NO animated:YES];
     [self updatePause];
+}
+
+- (BOOL)emulationSuspended
+{
+    return _paused || _editingPassword || _showingSettings || _editingLayout || !_applicationActive;
 }
 
 - (void)updatePause
 {
-    BOOL suspended = _paused || _editingPassword || !_applicationActive;
+    BOOL suspended = [self emulationSuspended];
     if (suspended) {
         [self releaseKeys];
         dospad_pause();
     } else {
         dospad_resume();
     }
-    _joystick.userInteractionEnabled = !suspended;
-    for (UIButton *button in _dosButtons) {
-        button.enabled = !suspended;
-    }
+    _movement.userInteractionEnabled = !suspended && !_toolbarExpanded;
     UIButtonConfiguration *configuration = _pauseButton.configuration;
     configuration.title = _paused ? @"Pokračovat" : @"Pauza";
     _pauseButton.configuration = configuration;
@@ -685,6 +1117,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     __weak UITextField *field = alert.textFields.firstObject;
     [alert addAction:[UIAlertAction actionWithTitle:@"Zavřít" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         self->_editingPassword = NO;
+        [self setToolbarExpanded:NO animated:YES];
         [self updatePause];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Uložit" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -701,6 +1134,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     NSString *password = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].uppercaseString;
     NSCharacterSet *nonLetters = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZ"].invertedSet;
     _editingPassword = NO;
+    [self setToolbarExpanded:NO animated:YES];
     if (password.length != 8 || [password rangeOfCharacterFromSet:nonLetters].location != NSNotFound) {
         [self updatePause];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -722,48 +1156,41 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 {
     [super viewDidLayoutSubviews];
     CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
-    const CGFloat panelWidth = 136;
-    const CGFloat keySize = 44;
-    const CGFloat gap = 2;
-    CGFloat height = CGRectGetHeight(safe);
-    CGFloat width = CGRectGetWidth(safe);
+    CGSize area = safe.size;
     _controls.frame = safe;
-    _directions.frame = CGRectMake(0, 0, panelWidth, height);
-    _actions.frame = CGRectMake(width - panelWidth, 0, panelWidth, height);
-
-    CGFloat directionTop = height - 2 * keySize - gap;
-    _dosButtons[0].frame = CGRectMake(keySize + gap, directionTop, keySize, keySize);
-    for (NSInteger index = 1; index <= 3; index++) {
-        _dosButtons[index].frame = CGRectMake((index - 1) * (keySize + gap), directionTop + keySize + gap, keySize, keySize);
+    _movement.frame = _controls.bounds;
+    _joystick.frame = _movement.bounds;
+    CGFloat zoneWidth = area.width * [self preference:ZoneKey];
+    // Give the home gesture breathing room and keep new touches below the game HUD.
+    _joystick.startingArea = CGRectMake(0, 38, zoneWidth, MAX(0, area.height - 46));
+    CGRect fixed = [self controlFrame:6 inSize:area];
+    _joystick.fixedCenter = CGPointMake(CGRectGetMidX(fixed), CGRectGetMidY(fixed));
+    [_joystick refresh];
+    for (NSUInteger i = 0; i < _movementButtons.count; i++) {
+        _movementButtons[i].frame = [self controlFrame:i inSize:area];
     }
-    const CGFloat joystickSizes[] = {88, 112, 136};
-    CGFloat stickSize = joystickSizes[[self controlPreference:JoystickSizeKey]];
-    _joystick.frame = CGRectMake(0, height - stickSize - 8, stickSize, stickSize);
-    _pauseButton.frame = CGRectMake(0, 0, 106, keySize);
-    _passwordButton.frame = CGRectMake(0, keySize + gap, 74, keySize);
-    _dosButtons[4].frame = CGRectMake(panelWidth - 68, height - 68, 68, 68);
-    _dosButtons[5].frame = CGRectMake(panelWidth - 60, height - 68 - 60 - 8, 60, 60);
-    _dosButtons[6].frame = CGRectMake(panelWidth - 92, 0, keySize, keySize);
-    _dosButtons[7].frame = CGRectMake(panelWidth - keySize, 0, keySize, keySize);
-    _settingsButton.frame = CGRectMake(panelWidth - keySize, keySize + gap, keySize, keySize);
-
+    CGFloat barWidth = MIN(540, area.width - 16);
+    _toolbar.bounds = CGRectMake(0, 0, MAX(0, barWidth), 44);
+    _toolbar.center = CGPointMake(area.width / 2, 54);
+    _handle.frame = CGRectMake((area.width - 48) / 2, 0, 48, 32);
+    _layoutEditor.frame = safe;
+    for (UIButton *handle in _editHandles) {
+        handle.frame = [self controlFrame:handle.tag inSize:area];
+    }
     [self layoutScreen];
 }
 
 - (void)layoutScreen
 {
     CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
-    CGRect viewport = safe;
     CGSize pixels = self.screenView.bounds.size;
-    if (CGRectIsEmpty(viewport) || pixels.width <= 0 || pixels.height <= 0) {
-        return;
-    }
-
-    CGFloat width = MIN(CGRectGetWidth(viewport), CGRectGetHeight(viewport) * 4.0 / 3.0);
-    CGFloat height = width * 3.0 / 4.0;
-    self.screenView.center = CGPointMake(CGRectGetMidX(viewport), CGRectGetMidY(viewport));
-    self.screenView.transform = CGAffineTransformMakeScale(width / pixels.width, height / pixels.height);
+    if (CGRectIsEmpty(safe) || pixels.width <= 0 || pixels.height <= 0) return;
+    DynaRect fit = DynaGameRect(safe.size.width, safe.size.height, [self preference:StretchKey] != 0);
+    self.screenView.center = CGPointMake(safe.origin.x + fit.x + fit.width / 2,
+                                         safe.origin.y + fit.y + fit.height / 2);
+    self.screenView.transform = CGAffineTransformMakeScale(fit.width / pixels.width, fit.height / pixels.height);
     self.screenView.layer.magnificationFilter = kCAFilterNearest;
+    self.screenView.layer.minificationFilter = kCAFilterNearest;
 }
 
 - (void)onResize:(CGSize)size

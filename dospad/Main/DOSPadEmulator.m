@@ -24,6 +24,7 @@
 #import "keyinfotable.h"
 #include <stdbool.h>
 #include <stdatomic.h>
+#include <pthread.h>
 
 extern int SDL_PrivateJoystickButton(SDL_Joystick * joystick, Uint8 button, Uint8 state);
 extern int SDL_PrivateJoystickAxis(SDL_Joystick * joystick, Uint8 axis, Sint16 value);
@@ -34,6 +35,8 @@ char diskd[256];
 cmd_entry *cmd_list=0;
 int cmd_count=0;
 static atomic_bool dospad_paused;
+static pthread_mutex_t pauseMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t pauseCondition = PTHREAD_COND_INITIALIZER;
 // Read and written on the DOSBox thread while the guest is running.
 static BOOL waitingForGameGraphics;
 int dospad_should_launch_game=0;
@@ -305,12 +308,17 @@ const char *dospad_config_name()
 
 void dospad_pause()
 {
+    pthread_mutex_lock(&pauseMutex);
     atomic_store(&dospad_paused, true);
+    pthread_mutex_unlock(&pauseMutex);
 }
 
 void dospad_resume()
 {
+    pthread_mutex_lock(&pauseMutex);
     atomic_store(&dospad_paused, false);
+    pthread_cond_signal(&pauseCondition);
+    pthread_mutex_unlock(&pauseMutex);
 }
 
 void dospad_command_done()
@@ -417,9 +425,11 @@ void dospad_should_pause()
     if (audioWasPlaying) {
         SDL_PauseAudio(1);
     }
+    pthread_mutex_lock(&pauseMutex);
     while (atomic_load(&dospad_paused)) {
-        [NSThread sleepForTimeInterval:0.02];
+        pthread_cond_wait(&pauseCondition, &pauseMutex);
     }
+    pthread_mutex_unlock(&pauseMutex);
     if (audioWasPlaying) {
         SDL_PauseAudio(0);
     }
