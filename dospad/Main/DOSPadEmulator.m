@@ -16,27 +16,14 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
 
-//## DOSPadEmulator
-//
-// Set up environment for the dosbox emulation.
-// - workingDirectory
-//   could be the `Documents` folder
-//   By default, Documents folder is set up as diskc.
-// or the `*.idos`
-//   However, if a `*.idos` folder is imported,
-//
-//
-// How autoexec section works.
-//
-//
-
 #import "DOSPadEmulator.h"
 #import "Common.h"
 #import "keys.h"
 #include "SDL.h"
 #import "SDL_keyboard_c.h"
 #import "keyinfotable.h"
-#import "DPPackage.h"
+#include <stdbool.h>
+#include <stdatomic.h>
 
 extern int SDL_PrivateJoystickButton(SDL_Joystick * joystick, Uint8 button, Uint8 state);
 extern int SDL_PrivateJoystickAxis(SDL_Joystick * joystick, Uint8 axis, Sint16 value);
@@ -46,7 +33,7 @@ char diskc[256];
 char diskd[256];
 cmd_entry *cmd_list=0;
 int cmd_count=0;
-int dospad_pause_flag = 0;
+static atomic_bool dospad_paused;
 int dospad_should_launch_game=0;
 int dospad_command_line_ready=0;
 
@@ -60,7 +47,6 @@ static DOSPadEmulator* _sharedInstance;
     SDL_Joystick *_joystick[4];
 }
 @property (strong) NSMutableArray<NSString*>* commandList;
-@property (strong) DPPackage *package;
 
 - (void)didCommandDone;
 
@@ -91,169 +77,54 @@ static DOSPadEmulator* _sharedInstance;
 	}
 }
 
-// Use config file 'name' under <diskc>/config.
-// If not present, duplicate bundled ones.
-// The bundled one will be copied into <diskc>/config
-// so user can have a copy ready to work on.
-- (NSString*)ensureConfigFile:(NSString*)name
-{
-	NSFileManager *fm = [NSFileManager defaultManager];
-
-	// Make sure config directory exists under the disk c
-	NSString *configDir = [self.workingDirectory.path stringByAppendingPathComponent:@"config"];
-	if (![fm fileExistsAtPath:configDir])
-	{
-		[fm createDirectoryAtPath:configDir withIntermediateDirectories:YES attributes:@{} error:nil];
-	}
-
-	NSString *path = [configDir stringByAppendingPathComponent:name];
-	if ([fm fileExistsAtPath:path])
-		return path;
-		
-	// Try uppercase, as it could be saved by a DOS program
-	path = [configDir stringByAppendingPathComponent:name.uppercaseString];
-	if ([fm fileExistsAtPath:path])
-		return path;
-	
-	NSString *bundleConfigs = [[[NSBundle mainBundle] resourceURL]
-		URLByAppendingPathComponent:@"configs"].path;
-
-	NSError *err = nil;
-	if (![fm copyItemAtPath:[bundleConfigs stringByAppendingPathComponent:name]
-			toPath:path error:&err])
-	{
-		NSLog(@"copy configuration failed: %@",err);
-		return nil;
-	}
-	return path;
-}
-
-
 - (id)init
 {
-	self = [super init];
-	
-	// By default, use Documents folder in app sandbox as the
-	// workingDirectory. It can be changed later to other location,
-	// but it must be done before the emulation starts.
-	self.workingDirectory = [NSURL fileURLWithPath:[
-        NSSearchPathForDirectoriesInDomains(
-		    NSDocumentDirectory, NSUserDomainMask, YES
-        )
-        lastObject
-    ]];
-    
-    self.commandList = [[NSMutableArray alloc] init];
-	return self;
+    self = [super init];
+    if (self) {
+        self.commandList = [[NSMutableArray alloc] init];
+    }
+    return self;
 }
 
-- (void)start 
+- (void)start
 {
-	NSAssert([NSThread isMainThread], @"Not in main thread");
-    
-    if (started)
-    {
-        NSLog(@"Emulator %p already started", self);
+    NSAssert(NSThread.isMainThread, @"Start the emulator on the main thread");
+    if (started || !self.workingDirectory) {
         return;
     }
- 
-    chdir(self.workingDirectory.path.UTF8String);
-    
-    self.package = [[DPPackage alloc] initWithURL:self.workingDirectory];
-    
-    // Generating automount commands
-    for (DPDrive * drive in self.package.driveList) {
-        NSString *cmd = nil;
-        switch (drive.type) {
-        case  DPDriveTypeHarddisk:
-            if (drive.sourceType == DPDriveSourceTypeImage) {
-                cmd = [NSString stringWithFormat:@"imgmount %c \"%@\" -t hdd",
-                    drive.driveLetter, drive.sourceUrl.path];
-            } else {
-                cmd = [NSString stringWithFormat:@"mount %c -freesize 1000 \"%@\"",
-                drive.driveLetter, drive.sourceUrl.path];
-            }
-            break;
-        case DPDriveTypeFloppy:
-            if (drive.sourceType == DPDriveSourceTypeImage) {
-                cmd = [NSString stringWithFormat:@"imgmount %c \"%@\" -t floppy",
-                    drive.driveLetter, drive.sourceUrl.path];
-            } else {
-                cmd = [NSString stringWithFormat:@"mount %c \"%@\" -t floppy",
-                drive.driveLetter, drive.sourceUrl.path];
-            }
-            break;
-        case DPDriveTypeCdrom:
-            if (drive.sourceType == DPDriveSourceTypeISO) {
-                cmd = [NSString stringWithFormat:@"imgmount %c \"%@\" -t iso",
-                    drive.driveLetter, drive.sourceUrl.path];
-            } else if (drive.sourceType == DPDriveSourceTypeFolder) {
-                cmd = [NSString stringWithFormat:@"mount %c \"%@\" -t cdrom",
-                    drive.driveLetter, drive.sourceUrl.path];
-            }
-            break;
-        default:
-            break;
-        }
-        if (cmd) {
-            [self.commandList addObject:cmd];
-        }
-    }
-    
-    // If this is a iDOS package or the iDOS default folder
-    // switch to drive C by default
-    if (self.package.type == DPPackageTypeIDOS || self.package.type == DPPackageTypeDefault) {
-        DPDrive *drv = [self.package findDrive:'C'];
-        if (drv) {
-            [self.commandList addObject:@"C:"];
-            
-        }
-    }
-    [self.commandList addObject:@"cls"];
-    [self.commandList addObject:@"REM END AUTOMOUNT"];
-    
-    // Go to startup program folder and run the program
-    if (self.package.defaultProgramPath) {
-        NSURL *programUrl = [self.package.baseUrl URLByAppendingPathComponent:self.package.defaultProgramPath];
-        NSString *path = [self.package findFileInDrives:programUrl];
-        NSString *startupDir = [self.package findFileInDrives:programUrl.URLByDeletingLastPathComponent];
-        NSString *programName = self.package.defaultProgramPath.lastPathComponent;
-        if (path) {
-            [self.commandList addObject:[path substringToIndex:2]];
-            if (path.length > 3) {
-                [self.commandList addObject:[NSString stringWithFormat:@"cd %@", [startupDir substringFromIndex:3]]];
-            }
-            [self.commandList addObject:programName];
-        }
-    }
 
-	_dospadConfigFile  = [self ensureConfigFile:@"dospad.cfg"];
-	_uiConfigFile      = [self ensureConfigFile:@"ui.cfg"];
-	_mfiConfigFile     = [self ensureConfigFile:@"mfi.cfg"];
-	_gamepadConfigFile = [self ensureConfigFile:@"gamepad.cfg"];
-     
-	// Initalize command history
-	dospad_init_history();
+    NSURL *configs = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"configs"];
+    _dospadConfigFile = [configs URLByAppendingPathComponent:@"dospad.cfg"].path;
+    _uiConfigFile = [configs URLByAppendingPathComponent:@"ui.cfg"].path;
+    _mfiConfigFile = [configs URLByAppendingPathComponent:@"mfi.cfg"].path;
+    _gamepadConfigFile = [configs URLByAppendingPathComponent:@"gamepad.cfg"].path;
 
-	if (_delegate)
-	{
-		[_delegate emulatorWillStart:self];
-	}
-
-    //NSLog(@"Start dosbox in new thread");
+    [self.commandList removeAllObjects];
+    [self.commandList addObject:[NSString stringWithFormat:@"mount c -freesize 1000 \"%@\"",
+        self.workingDirectory.path]];
+    [self.commandList addObjectsFromArray:@[@"C:", @"DYNA.EXE"]];
     started = YES;
+    [self.delegate emulatorWillStart:self];
     [NSThread detachNewThreadSelector:@selector(run) toTarget:self withObject:nil];
 }
 
-- (void) run {
+- (void)run
+{
     @autoreleasepool {
-        char *argv[1] = {"dosbox"};
-        
-        // Calling dosbox entry function
-        SDL_main(1, argv);
-        started = NO;
+        // An explicit bundle config keeps imported DOS settings from changing CPU or serial modes.
+        char program[] = "dosbox";
+        char option[] = "-conf";
+        char *config = strdup(self.dospadConfigFile.fileSystemRepresentation);
+        char *argv[] = {program, option, config, NULL};
+        SDL_main(3, argv);
+        free(config);
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->started = NO;
+            [self.delegate emulatorDidStop];
+        });
     }
-} 
+}
 
 - (void)takeScreenshot
 {
@@ -396,13 +267,13 @@ static DOSPadEmulator* _sharedInstance;
 // It returns the length of the command.
 // If it returns zero, it means there is no more commands to run.
 
-int dospad_get_next_command(char *buf, size_t n) {
+size_t dospad_get_next_command(char *buf, size_t n) {
     if (_sharedInstance.commandList.count == 0)
         return 0;
     NSString *cmd = _sharedInstance.commandList.firstObject;
     [_sharedInstance.commandList removeObjectAtIndex:0];
-    strncpy(buf, cmd.UTF8String, n);
-    return (int)strlen(buf);
+    strlcpy(buf, cmd.UTF8String, n);
+    return strlen(buf);
 }
 
 const char *dospad_config_dir()
@@ -417,12 +288,12 @@ const char *dospad_config_name()
 
 void dospad_pause()
 {
-    dospad_pause_flag = 1;
+    atomic_store(&dospad_paused, true);
 }
 
 void dospad_resume()
 {
-    dospad_pause_flag = 0;
+    atomic_store(&dospad_paused, false);
 }
 
 void dospad_command_done()
@@ -521,9 +392,19 @@ void dospad_init_history()
 
 void dospad_should_pause()
 {
-    while (dospad_pause_flag)
-    {
-        [NSThread sleepForTimeInterval:0.5];
+    if (!atomic_load(&dospad_paused)) {
+        return;
+    }
+
+    BOOL audioWasPlaying = SDL_GetAudioStatus() == SDL_AUDIO_PLAYING;
+    if (audioWasPlaying) {
+        SDL_PauseAudio(1);
+    }
+    while (atomic_load(&dospad_paused)) {
+        [NSThread sleepForTimeInterval:0.02];
+    }
+    if (audioWasPlaying) {
+        SDL_PauseAudio(0);
     }
 }
 

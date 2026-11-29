@@ -55,9 +55,7 @@
 
 /* Define to 1 to use recompiling cpu core. Can not be used together with the
    dynamic-x86 core */
-#ifndef __LP64__
-#define C_DYNREC 1
-#endif
+/* #undef C_DYNREC */
 
 /* Define to 1 to enable floating point emulation */
 #define C_FPU 1

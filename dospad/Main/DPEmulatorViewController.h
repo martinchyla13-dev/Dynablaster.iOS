@@ -18,31 +18,13 @@
 
 #import "Common.h"
 #import "DOSPadEmulator.h"
-#import "KeyboardView.h"
-#import "KeyView.h"
-#import "FrameskipIndicator.h"
-#import "FloatPanel.h"
-#import "HoldIndicator.h"
-#import "PianoKeyboard.h"
-#import "DPSettings.h"
 #import "DPScreenView.h"
-
-typedef enum {
-	DriveMount_Default,
-	DriveMount_Folder,
-	DriveMount_Packages,
-	DriveMount_DiskImage,
-	DriveMount_CDImage
-} DriveMountType;
 
 @interface DPEmulatorViewController : UIViewController
 
 @property (nonatomic, strong) DPScreenView *screenView;
 
-- (NSString*)currentCycles;
-- (int)currentFrameskip;
+- (void)setApplicationActive:(BOOL)active;
+- (void)emulatorDidStop;
 
--(void)updateFrameskip:(NSNumber*)skip;
--(void)updateCpuCycles:(NSString*)title;
--(void)willResignActive;
 @end
