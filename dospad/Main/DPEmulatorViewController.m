@@ -333,7 +333,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 {
     NSInteger selected = [NSUserDefaults.standardUserDefaults integerForKey:key];
     NSMutableArray<UIAction *> *actions = [NSMutableArray array];
-    __weak typeof(self) weakSelf = self;
+    __weak DPEmulatorViewController *weakSelf = self;
     [titles enumerateObjectsUsingBlock:^(NSString *option, NSUInteger index, BOOL *stop) {
         UIAction *action = [UIAction actionWithTitle:option image:nil identifier:nil handler:^(UIAction *action) {
             [weakSelf releaseKeys];
