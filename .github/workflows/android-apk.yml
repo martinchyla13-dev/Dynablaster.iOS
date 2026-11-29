@@ -17,7 +17,7 @@ jobs:
   android:
     if: github.ref == 'refs/heads/dyna-blaster-android'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -43,7 +43,7 @@ jobs:
         run: android/tests/verify-apk.sh android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: DynaBlaster-Android-1.0
+          name: DynaBlaster-Android-1.0-build-2
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Enable KVM
@@ -58,7 +58,7 @@ jobs:
           arch: x86_64
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
-          script: bash android/tests/run-smoke.sh
+          script: DYNA_STRESS_MS=1800000 bash android/tests/run-smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

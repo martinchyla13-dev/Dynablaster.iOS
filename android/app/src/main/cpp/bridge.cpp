@@ -22,21 +22,27 @@
 #include "vga.h"
 #include "mapper.h"
 #include "keyboard.h"
+#include "pic.h"
 #include "DynaControlGeometry.h"
 #include "platform.h"
+bool dosKeyboardHasRoom();
 void clearDosShell();
 void clearDosPrograms();
 void clearDosVirtualDrive();
 
 namespace {
 struct StopSession {};
-struct KeyEvent { KBD_KEYS key; bool down; };
+
 using Clock = std::chrono::steady_clock;
 std::mutex inputLock, frameLock;
 std::condition_variable inputChanged;
-std::deque<KeyEvent> input;
+std::deque<KBD_KEYS> input;
 std::array<bool, KBD_LAST> held{};
-std::array<Clock::time_point, KBD_LAST> releaseAt{};
+std::array<Bitu, KBD_LAST> releaseAt{}, nextPress{};
+KBD_KEYS desiredDirection = KBD_NONE, liveDirection = KBD_NONE;
+std::atomic<Uint32> lastLoop{0}, lastVideo{0};
+std::atomic<unsigned> framesWritten{0}, keysSent{0}, inputDrops{0};
+std::atomic<bool> waiting{false};
 std::atomic<bool> stopping{false}, suspended{false}, flush{false};
 std::vector<jint> backBuffer, frame;
 int frameWidth, frameHeight, width, height, generation;
@@ -52,12 +58,58 @@ void pushKey(KBD_KEYS key, bool down) {
     if (held[key] != down) {
         KEYBOARD_AddKey(key, down);
         held[key] = down;
+        ++keysSent;
     }
 }
 
-void clearKeys() {
-    releaseAt.fill({});
-    for (int key = 1; key < KBD_LAST; ++key) pushKey(static_cast<KBD_KEYS>(key), false);
+bool movement(KBD_KEYS key) {
+    return key == KBD_left || key == KBD_right || key == KBD_up || key == KBD_down;
+}
+
+void serviceKeys() {
+    const Bitu now = PIC_Ticks;
+    if (flush.load()) {
+        // A menu/pause/cancel must release every key before accepting another make.
+        for (int key = 1; key < KBD_LAST; ++key) {
+            if (!held[key]) continue;
+            if (!dosKeyboardHasRoom()) return;
+            pushKey(static_cast<KBD_KEYS>(key), false);
+        }
+        liveDirection = KBD_NONE;
+        releaseAt.fill(0);
+        nextPress.fill(0);
+        flush = false;
+    }
+    for (int key = 1; key < KBD_LAST; ++key) {
+        if (!releaseAt[key] || now < releaseAt[key]) continue;
+        if (!dosKeyboardHasRoom()) return;
+        pushKey(static_cast<KBD_KEYS>(key), false);
+        releaseAt[key] = 0;
+        nextPress[key] = now + 16;
+    }
+    if (liveDirection != desiredDirection) {
+        if (!dosKeyboardHasRoom()) return;
+        if (liveDirection != KBD_NONE) pushKey(liveDirection, false);
+        liveDirection = desiredDirection;
+        if (liveDirection != KBD_NONE) pushKey(liveDirection, true);
+    }
+
+    // A repeat waiting for its break must not block the other action.
+    std::array<bool, KBD_LAST> deferred{};
+    bool textDeferred = false;
+    for (auto it = input.begin(); it != input.end() && dosKeyboardHasRoom();) {
+        const auto key = *it;
+        const bool gameAction = key == KBD_leftalt || key == KBD_space;
+        if (held[key] || now < nextPress[key] || deferred[key] || (!gameAction && textDeferred)) {
+            deferred[key] = true;
+            textDeferred |= !gameAction;
+            ++it;
+            continue;
+        }
+        pushKey(key, true);
+        releaseAt[key] = now + (key == KBD_leftalt ? 100 : 45);
+        it = input.erase(it);
+    }
 }
 
 void closeDosFiles() {
@@ -78,7 +130,14 @@ void closeDosFiles() {
 
 void enqueue(KBD_KEYS key, bool down) {
     const std::lock_guard lock(inputLock);
-    if (!suspended && !stopping) input.push_back({key, down});
+    if (suspended || stopping) return;
+    if (movement(key)) {
+        if (down) desiredDirection = key;
+        else if (desiredDirection == key) desiredDirection = KBD_NONE;
+    } else if (down) {
+        if (input.size() < 128) input.push_back(key);
+        else ++inputDrops;
+    }
 }
 
 void configure(Config &config, const std::string &game) {
@@ -101,35 +160,20 @@ void configure(Config &config, const std::string &game) {
 
 void GFX_Events() {
     if (stopping) throw StopSession{};
-    std::unique_lock lock(inputLock);
-    if (flush.exchange(false)) clearKeys();
+    lastLoop = SDL_GetTicks();
     if (suspended) {
         SDL_PauseAudio(1);
+        std::unique_lock lock(inputLock);
+        waiting = true;
         inputChanged.wait(lock, [] { return stopping || !suspended; });
+        waiting = false;
         if (stopping) throw StopSession{};
+        lock.unlock();
         SDL_PauseAudio(0);
     }
-    const auto now = Clock::now();
-    for (int key = 1; key < KBD_LAST; ++key) {
-        if (releaseAt[key] != Clock::time_point{} && now >= releaseAt[key]) {
-            releaseAt[key] = {};
-            pushKey(static_cast<KBD_KEYS>(key), false);
-        }
-    }
-    while (!input.empty()) {
-        auto [key, down] = input.front();
-        const bool pulse = key != KBD_left && key != KBD_right && key != KBD_up && key != KBD_down;
-        if (pulse && down && held[key]) break;
-        input.pop_front();
-        if (pulse) {
-            if (down) {
-                pushKey(key, true);
-                releaseAt[key] = now + std::chrono::milliseconds(45);
-            }
-        } else {
-            pushKey(key, down);
-        }
-    }
+    drainDosAudio();
+    const std::lock_guard lock(inputLock);
+    if (!suspended) serviceKeys();
 }
 
 Bitu GFX_GetBestMode(Bitu flags) {
@@ -161,6 +205,8 @@ void GFX_EndUpdate(const Bit16u *changedLines) {
     frameWidth = width;
     frameHeight = height;
     ++generation;
+    lastVideo = SDL_GetTicks();
+    ++framesWritten;
 }
 
 void GFX_SetShader(const char *) {}
@@ -186,7 +232,15 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(prepare)(JNIEnv *, jclass) {
     const std::scoped_lock lock(inputLock, frameLock);
     input.clear();
     held.fill(false);
-    releaseAt.fill({});
+    releaseAt.fill(0);
+    nextPress.fill(0);
+    desiredDirection = liveDirection = KBD_NONE;
+    lastLoop = lastVideo = SDL_GetTicks();
+    framesWritten = keysSent = inputDrops = 0;
+    waiting = false;
+#ifndef NDEBUG
+    suppressAudioOutputForTest(false);
+#endif
     frame.clear();
     frameWidth = frameHeight = 0;
     stopping = false;
@@ -240,6 +294,7 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(stop)(JNIEnv *, jclass) {
 extern "C" JNIEXPORT void JNICALL JNI_DYNA(release)(JNIEnv *, jclass) {
     const std::lock_guard lock(inputLock);
     input.clear();
+    desiredDirection = KBD_NONE;
     flush = true;
 }
 
@@ -247,6 +302,7 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(pause)(JNIEnv *, jclass, jboolean pau
     const std::lock_guard lock(inputLock);
     if (pause) {
         input.clear();
+        desiredDirection = KBD_NONE;
         flush = true;
     }
     suspended = pause;
@@ -269,8 +325,8 @@ extern "C" JNIEXPORT jint JNICALL JNI_DYNA(direction)(JNIEnv *, jclass, jfloat x
 
 extern "C" JNIEXPORT jint JNICALL JNI_DYNA(frame)(JNIEnv *env, jclass, jint oldGeneration,
         jintArray dimensions, jintArray pixels) {
-    const std::lock_guard lock(frameLock);
-    if (frame.empty() || oldGeneration == generation) return oldGeneration;
+    const std::unique_lock lock(frameLock, std::try_to_lock);
+    if (!lock.owns_lock() || frame.empty() || oldGeneration == generation) return oldGeneration;
     jint size[] = {frameWidth, frameHeight};
     env->SetIntArrayRegion(dimensions, 0, 2, size);
     if (env->GetArrayLength(pixels) < static_cast<jsize>(frame.size())) return oldGeneration;
@@ -285,3 +341,26 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(volume)(JNIEnv *, jclass, jfloat gain
 extern "C" JNIEXPORT jboolean JNICALL JNI_DYNA(audioReady)(JNIEnv *, jclass) {
     return audioActive() && audioHasSignal();
 }
+
+
+extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(diagnostics)(JNIEnv *env, jclass) {
+    const Uint32 now = SDL_GetTicks();
+    unsigned callbacks, drops, underruns;
+    audioDiagnostics(callbacks, drops, underruns);
+    char buffer[256];
+    snprintf(buffer, sizeof(buffer),
+        "DOS age=%ums VGA age=%ums frames=%u keys=%u inputDrops=%u pauseRequested=%d waiting=%d "
+        "audioActive=%d callbacks=%u pcmDrops=%u underruns=%u",
+        now - lastLoop.load(), now - lastVideo.load(), framesWritten.load(),
+        keysSent.load(), inputDrops.load(), suspended.load(), waiting.load(),
+        audioActive(), callbacks, drops, underruns);
+    return env->NewStringUTF(buffer);
+}
+
+
+#ifndef NDEBUG
+extern "C" JNIEXPORT void JNICALL JNI_DYNA(suppressAudioOutputForTest)(JNIEnv *, jclass,
+        jboolean suppress) {
+    suppressAudioOutputForTest(suppress);
+}
+#endif

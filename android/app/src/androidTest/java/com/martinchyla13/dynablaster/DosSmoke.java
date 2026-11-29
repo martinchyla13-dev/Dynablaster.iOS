@@ -20,9 +20,12 @@ public final class DosSmoke extends Instrumentation {
     private MainActivity activity;
     private int generation = -1;
     private long down;
+    private long stressMs;
+    private static final int[] ALT_COUNTS = {0xff5555, 0xff55ff, 0xffff55, 0xffffff};
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        stressMs = Long.parseLong(args.getString("stressMs", "0"));
         start();
     }
 
@@ -53,6 +56,12 @@ public final class DosSmoke extends Instrumentation {
             assertDemo();
             assertControls();
             report("zipGraphicsAudioAndMultiTouch");
+            if (stressMs > 0) {
+                verifyAudioDetach();
+                report("audioDetachAndReconnect");
+                stress();
+            }
+
             result.putString("stream", "\nDyna Blaster Android smoke test: PASS\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
@@ -83,8 +92,8 @@ public final class DosSmoke extends Instrumentation {
         await("Výchozí pruh počítadla bez stisku kláves", () -> color(.55f) == 0xff55ff);
     }
 
-    private void assertControls() throws Exception {
-        final float[] points = new float[6];
+    private float[] controlPoints() {
+        final float[] points = new float[8];
         runOnMainSync(() -> {
             GameView view = findGame(activity.getWindow().getDecorView());
             int[] position = new int[2];
@@ -97,7 +106,14 @@ public final class DosSmoke extends Instrumentation {
             points[3] = points[1];
             points[4] = position[0] + width - dp * 38;
             points[5] = position[1] + height - dp * 38;
+            points[6] = position[0] + width - dp * 34;
+            points[7] = position[1] + dp * 34 + .77f * (height - dp * 68);
         });
+        return points;
+    }
+
+    private void assertControls() throws Exception {
+        final float[] points = controlPoints();
         await("Hra přijímá dotyk", () -> onUi(activity::canTouch));
         down = SystemClock.uptimeMillis();
         touch(MotionEvent.ACTION_DOWN, points[0], points[1]);
@@ -109,9 +125,108 @@ public final class DosSmoke extends Instrumentation {
             color(.15f) == 0x55ff55 && color(.35f) == 0xff5555 && color(.55f) == 0xffff55);
         SystemClock.sleep(700);
         require(color(.55f) == 0xffff55, "Držení tlačítka vytvořilo další stisk mezerníku.");
+        touch(MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+              points[2], points[3], points[4], points[5], points[6], points[7]);
+        await("Alt 0x38 při držené šipce a tlačítku Bomba", () -> color(.85f) == ALT_COUNTS[1]);
+        await("Alt 0xb8 po pulzu", () -> color(.65f) == 0x5555ff);
+        SystemClock.sleep(650);
+        require(color(.85f) == ALT_COUNTS[1], "Dlouhý dotyk zopakoval Alt.");
+        touch(MotionEvent.ACTION_POINTER_UP | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+              points[2], points[3], points[4], points[5], points[6], points[7]);
         touch(MotionEvent.ACTION_POINTER_UP, points[2], points[3], points[4], points[5]);
         await("Uvolnění směrové klávesy", () -> color(.15f) == 0x5555ff);
         touch(MotionEvent.ACTION_UP, 1, points[4], points[5]);
+    }
+
+    private void stress() throws Exception {
+        int count = 1;
+        int iterations = 0;
+        long started = SystemClock.elapsedRealtime();
+        while (SystemClock.elapsedRealtime() - started < stressMs) {
+            final float[] p = controlPoints();
+            down = SystemClock.uptimeMillis();
+            touch(MotionEvent.ACTION_DOWN, p[0], p[1]);
+            touch(MotionEvent.ACTION_MOVE, p[2], p[3]);
+            await("Zátěž: směr", () -> color(.15f) == 0x55ff55);
+            // Hold the same joystick pointer across many overlapping actions.
+            for (int i = 0; i < 20; i++) {
+                touch(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    p[2], p[3], p[4], p[5]);
+                touch(MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    p[2], p[3], p[4], p[5], p[6], p[7]);
+                count = (count + 1) & 3;
+                final int expected = ALT_COUNTS[count];
+                await("Zátěž: Alt a směr současně", () -> color(.85f) == expected && color(.15f) == 0x55ff55);
+                await("Zátěž: uvolnění Alt", () -> color(.65f) == 0x5555ff);
+                touch(MotionEvent.ACTION_POINTER_UP | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    p[2], p[3], p[4], p[5], p[6], p[7]);
+                touch(MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    p[2], p[3], p[4], p[5]);
+                iterations++;
+                SystemClock.sleep(650);
+            }
+            touch(MotionEvent.ACTION_UP, p[2], p[3]);
+            await("Zátěž: uvolnění směru", () -> color(.15f) == 0x5555ff);
+            exerciseLifecycle(iterations);
+            android.util.Log.i("DynaSmoke", "stress actions=" + iterations + " elapsedMs=" +
+                (SystemClock.elapsedRealtime() - started) + " " + NativeDos.diagnostics());
+        }
+        result.putLong("stressElapsedMs", SystemClock.elapsedRealtime() - started);
+        result.putInt("stressActionPairs", iterations);
+        report("stress");
+    }
+
+    private void exerciseLifecycle(int iterations) throws Exception {
+        runOnMainSync(activity::onBackPressed);
+        runOnMainSync(() -> click(activity.getWindow().getDecorView(), "Pauza"));
+        await("Zátěž: emulace čeká v pauze", () -> NativeDos.diagnostics().contains("waiting=1"));
+        runOnMainSync(() -> click(activity.getWindow().getDecorView(), "Pokračovat"));
+        runOnMainSync(activity::onBackPressed);
+        await("Zátěž: návrat z nabídky", () -> onUi(activity::canTouch));
+        if (iterations % 100 == 0) {
+            runOnMainSync(() -> activity.moveTaskToBack(true));
+            await("Zátěž: uspání na pozadí", () -> NativeDos.diagnostics().contains("waiting=1"));
+            try (var fd = getUiAutomation().executeShellCommand(
+                    "am start -W -n com.martinchyla13.dynablaster/.MainActivity");
+                    var output = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+                output.readAllBytes();
+            }
+            await("Zátěž: návrat do aplikace", () -> onUi(activity::canTouch));
+            verifyAudioDetach();
+        }
+    }
+
+    private void verifyAudioDetach() throws Exception {
+        NativeDos.suppressAudioOutputForTest(true);
+        try {
+            await("Odpojení audia", () -> !NativeDos.audioReady());
+            SystemClock.sleep(2500);
+            float[] p = controlPoints();
+            down = SystemClock.uptimeMillis();
+            touch(MotionEvent.ACTION_DOWN, p[0], p[1]);
+            touch(MotionEvent.ACTION_MOVE, p[2], p[3]);
+            await("Pohyb DOS programu bez zvukového výstupu", () -> color(.15f) == 0x55ff55);
+            touch(MotionEvent.ACTION_UP, p[2], p[3]);
+            await("Uvolnění pohybu bez zvukového výstupu", () -> color(.15f) == 0x5555ff);
+        } finally {
+            NativeDos.suppressAudioOutputForTest(false);
+        }
+        await("Obnovení nových PCM vzorků po připojení", NativeDos::audioReady);
+    }
+
+    private static void click(View root, String title) {
+        require(clickText(root, title), "Chybí tlačítko " + title);
+    }
+
+    private static boolean clickText(View view, String title) {
+        if (view.getVisibility() != View.VISIBLE) return false;
+        if (view instanceof android.widget.Button && title.contentEquals(((TextView) view).getText()))
+            return view.performClick();
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++)
+                if (clickText(group.getChildAt(i), title)) return true;
+        }
+        return false;
     }
 
     private int color(float y) {

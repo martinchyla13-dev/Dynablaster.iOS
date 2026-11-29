@@ -7,30 +7,79 @@
 #include <mutex>
 #include <thread>
 #include <cstring>
+#include <array>
+#include <algorithm>
+#include <android/log.h>
 
 namespace {
 using Clock = std::chrono::steady_clock;
 const auto epoch = Clock::now();
-std::mutex audioMutex;
+// Only PCM crosses between the DOS thread and AAudio. The real-time
+// callback never waits for the producer or touches emulated hardware.
+std::mutex pcmLock;
+constexpr size_t capacity = 8192;
+std::array<int16_t, capacity> pcm{};
+std::array<int16_t, capacity> block{};
+size_t readAt, queued;
 AAudioStream *audioStream;
 SDL_AudioSpec spec;
 std::atomic<float> volume{1};
-std::atomic<bool> hasSignal{false};
-std::atomic<bool> active{false};
+std::atomic<bool> hasSignal{false}, active{false}, muted{false}, disconnected{false};
+std::atomic<unsigned> callbacks{0}, dropped{0}, underruns{0};
+Clock::time_point retryAt;
+#ifndef NDEBUG
+std::atomic<bool> suppressOutput{false};
+#endif
 
 aaudio_data_callback_result_t mix(AAudioStream *, void *, void *data, int32_t frames) {
-    const int samples = frames * 2;
-    const int bytes = samples * sizeof(int16_t);
-    const std::lock_guard lock(audioMutex);
-    memset(data, 0, bytes);
-    spec.callback(spec.userdata, static_cast<Uint8 *>(data), bytes);
-    auto pcm = static_cast<int16_t *>(data);
+    const size_t samples = static_cast<size_t>(frames) * 2;
+    auto out = static_cast<int16_t *>(data);
+    memset(out, 0, samples * sizeof(*out));
+    ++callbacks;
+    if (muted) return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    std::unique_lock lock(pcmLock, std::try_to_lock);
+    if (!lock.owns_lock()) return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    const size_t count = std::min(samples, queued);
+    if (count < samples) ++underruns;
     const float gain = volume.load();
-    for (int i = 0; i < samples; ++i) {
-        pcm[i] = static_cast<int16_t>(pcm[i] * gain);
-        if (pcm[i] != 0 && !hasSignal.load(std::memory_order_relaxed)) hasSignal.store(true);
+    bool nonzero = false;
+    for (size_t i = 0; i < count; ++i) {
+        out[i] = static_cast<int16_t>(pcm[(readAt + i) % capacity] * gain);
+        nonzero |= out[i] != 0;
     }
+    readAt = (readAt + count) % capacity;
+    queued -= count;
+    if (nonzero) hasSignal = true;
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+void audioError(AAudioStream *, void *, aaudio_result_t error) {
+    active = false;
+    disconnected = true;
+    __android_log_print(ANDROID_LOG_WARN, "DynaAudio", "AAudio error %d", error);
+}
+
+bool openOutput() {
+    AAudioStreamBuilder *builder;
+    if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
+    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setSampleRate(builder, spec.freq);
+    AAudioStreamBuilder_setChannelCount(builder, 2);
+    AAudioStreamBuilder_setFramesPerDataCallback(builder, spec.samples);
+    AAudioStreamBuilder_setDataCallback(builder, mix, nullptr);
+    AAudioStreamBuilder_setErrorCallback(builder, audioError, nullptr);
+    const auto result = AAudioStreamBuilder_openStream(builder, &audioStream);
+    AAudioStreamBuilder_delete(builder);
+    if (result != AAUDIO_OK) { audioStream = nullptr; return false; }
+    if (AAudioStream_getSampleRate(audioStream) != spec.freq ||
+        AAudioStream_getFormat(audioStream) != AAUDIO_FORMAT_PCM_I16 ||
+        AAudioStream_getChannelCount(audioStream) != 2) {
+        closeAudio();
+        return false;
+    }
+    return true;
 }
 }
 
@@ -48,37 +97,30 @@ int SDL_mutexP(SDL_mutex *mutex) { mutex->lock.lock(); return 0; }
 int SDL_mutexV(SDL_mutex *mutex) { mutex->lock.unlock(); return 0; }
 
 int SDL_OpenAudio(SDL_AudioSpec *requested, SDL_AudioSpec *obtained) {
-    AAudioStreamBuilder *builder;
-    if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return -1;
+    if (!requested->samples || requested->samples * 2 > capacity) return -1;
     spec = *requested;
-    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
-    AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
-    AAudioStreamBuilder_setSampleRate(builder, spec.freq);
-    AAudioStreamBuilder_setChannelCount(builder, 2);
-    AAudioStreamBuilder_setFramesPerDataCallback(builder, spec.samples);
-    AAudioStreamBuilder_setDataCallback(builder, mix, nullptr);
-    const auto result = AAudioStreamBuilder_openStream(builder, &audioStream);
-    AAudioStreamBuilder_delete(builder);
-    if (result != AAUDIO_OK) return -1;
     *obtained = spec;
-    obtained->freq = AAudioStream_getSampleRate(audioStream);
-    hasSignal.store(false);
+    hasSignal = false;
+    callbacks = dropped = underruns = 0;
+    disconnected = !openOutput();
+    retryAt = Clock::now() + std::chrono::seconds(2);
     return 0;
 }
 
 void SDL_PauseAudio(int paused) {
-    if (!audioStream) return;
+    muted = paused != 0;
     if (paused) {
-        AAudioStream_requestPause(audioStream);
-        active.store(false);
-    } else {
-        active.store(AAudioStream_requestStart(audioStream) == AAUDIO_OK);
+        const std::lock_guard lock(pcmLock);
+        readAt = queued = 0;
+    } else if (audioStream && !active && !disconnected) {
+        active = AAudioStream_requestStart(audioStream) == AAUDIO_OK;
+        if (!active) disconnected = true;
     }
 }
 
-void SDL_LockAudio() { audioMutex.lock(); }
-void SDL_UnlockAudio() { audioMutex.unlock(); }
+// Mixer calls are serialized by the DOS thread.
+void SDL_LockAudio() {}
+void SDL_UnlockAudio() {}
 char *SDL_GetError() {
     static char message[] = "Android AAudio";
     return message;
@@ -101,9 +143,56 @@ void closeAudio() {
     if (!audioStream) return;
     AAudioStream_close(audioStream);
     audioStream = nullptr;
-    active.store(false);
+    active = false;
+    hasSignal = false;
+    const std::lock_guard lock(pcmLock);
+    readAt = queued = 0;
 }
 
 void setAudioVolume(float gain) { volume.store(gain); }
 bool audioActive() { return active.load(); }
 bool audioHasSignal() { return hasSignal.load(); }
+
+
+void pumpAudio() {
+    const size_t samples = spec.samples * 2;
+    const size_t bytes = samples * sizeof(int16_t);
+    memset(block.data(), 0, bytes);
+    spec.callback(spec.userdata, reinterpret_cast<Uint8 *>(block.data()), bytes);
+#ifndef NDEBUG
+    if (suppressOutput) {
+        if (audioStream) {
+            closeAudio();
+            disconnected = true;
+            __android_log_print(ANDROID_LOG_INFO, "DynaAudio", "Test: detached output");
+        }
+        return;
+    }
+#endif
+    if (disconnected && Clock::now() >= retryAt) {
+        retryAt = Clock::now() + std::chrono::seconds(2);
+        closeAudio();
+        disconnected = !openOutput();
+        if (!disconnected) SDL_PauseAudio(0);
+        __android_log_print(ANDROID_LOG_INFO, "DynaAudio", "AAudio reopen active=%d", audioActive());
+    }
+    if (muted || !active || disconnected) return;
+    const std::lock_guard lock(pcmLock);
+    if (samples > capacity - queued) {
+        ++dropped;
+        return;
+    }
+    for (size_t i = 0; i < samples; ++i) pcm[(readAt + queued + i) % capacity] = block[i];
+    queued += samples;
+}
+
+void audioDiagnostics(unsigned &count, unsigned &drops, unsigned &underflows) {
+    count = callbacks.load();
+    drops = dropped.load();
+    underflows = underruns.load();
+}
+
+
+#ifndef NDEBUG
+void suppressAudioOutputForTest(bool suppress) { suppressOutput = suppress; }
+#endif

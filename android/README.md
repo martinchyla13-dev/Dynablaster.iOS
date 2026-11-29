@@ -50,3 +50,21 @@ Zdroj DOSBoxu a jeho úprav podléhá GPLv2 nebo novější verzi. Balíček dod
 licenční texty z [LICENSE](../LICENSE), [SDL/COPYING](../SDL/COPYING) a
 [Resources/COPYRIGHT.TXT](../Resources/COPYRIGHT.TXT). Emulace SN76496 a SAA1099
 jsou dostupné pod [BSD 3-Clause](licenses/MAME-BSD-3-Clause.txt).
+
+## Diagnostika hraní
+
+Sestavení 2 zachovává pro dálkový odpal levý Alt. Při sebrání herního
+detonátoru čekají bomby na ruční odpal. Klávesnici DOSu dostává stisk i
+uvolnění Altu a samostatné vstupy pro směr a mezerník. Testovací program
+sleduje přijaté kódy přímo v obsluze přerušení DOS klávesnice.
+
+Logcat pod značkou `DynaHealth` průběžně zaznamenává stáří odezvy hlavního
+vlákna, zobrazeného a vyrobeného snímku, obsluhy DOS smyčky a počty vstupů,
+výpadků bufferu, zvukových callbacků a velikost nativní haldy. Při pauze
+signalizuje `waiting=1` očekávané čekání DOSu. Statický herní obraz může
+zvýšit stáří snímku při běžící smyčce DOSu. Značka `DynaAudio` hlásí
+odpojení a obnovení zvukového výstupu.
+
+GitHub Actions spouští nejméně třicet minut opakovaných dotyků v emulátoru.
+Test střídá dlouhé držení směru, pokládání a odpal, nabídku s pauzou,
+přechod na pozadí a dočasné odpojení zvukového výstupu v ladicím sestavení.

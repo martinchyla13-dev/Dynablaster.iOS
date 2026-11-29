@@ -13,6 +13,8 @@ final class NativeDos {
     static native int frame(int generation, int[] dimensions, int[] pixels);
     static native void volume(float value);
     static native boolean audioReady();
+    static native String diagnostics();
+    static native void suppressAudioOutputForTest(boolean suppress);
 
     private NativeDos() {}
 }

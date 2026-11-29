@@ -48,6 +48,16 @@ render:
     mov al, byte ptr [count_color]
     mov ah, al
     rep stosw
+    mov di, 38400
+    mov cx, 3200
+    mov al, byte ptr [alt_color]
+    mov ah, al
+    rep stosw
+    mov di, 51200
+    mov cx, 3200
+    mov al, byte ptr [alt_count]
+    mov ah, al
+    rep stosw
     jmp render
 keyboard:
     push ax
@@ -63,11 +73,26 @@ right_up:
     jmp acknowledge
 space:
     cmp al, 0x39
-    jne acknowledge
+    jne alt
     add byte ptr cs:[count_color], 1
     cmp byte ptr cs:[right_color], 10
     jne acknowledge
     mov byte ptr cs:[overlap], 12
+    jmp acknowledge
+alt:
+    cmp al, 0xb8
+    jne alt_make
+    mov byte ptr cs:[alt_color], 9
+    jmp acknowledge
+alt_make:
+    cmp al, 0x38
+    jne acknowledge
+    mov byte ptr cs:[alt_color], 11
+    cmp byte ptr cs:[right_color], 10
+    jne acknowledge
+    inc byte ptr cs:[alt_count]
+    and byte ptr cs:[alt_count], 3
+    or byte ptr cs:[alt_count], 12
 acknowledge:
     in al, 0x61
     mov ah, al
@@ -82,3 +107,5 @@ acknowledge:
 right_color: .byte 9
 overlap: .byte 9
 count_color: .byte 13
+alt_color: .byte 9
+alt_count: .byte 12

@@ -8,10 +8,10 @@ set(DOSBOX "${REPO}/dosbox")
 file(READ "${DOSBOX}/Makefile" DOSBOX_MAKEFILE)
 string(REGEX MATCH "DOSBOX_SRC=[^=]*GUI_SRC" DOSBOX_LIST "${DOSBOX_MAKEFILE}")
 string(REGEX MATCHALL "\\./src/[^ \t\n]+\\.cpp" DOSBOX_SOURCES "${DOSBOX_LIST}")
-list(FILTER DOSBOX_SOURCES EXCLUDE REGEX "/(gui_tk|ipx|ipxserver|softmodem|nullmodem|shell|programs|drive_virtual)\\.cpp$")
+list(FILTER DOSBOX_SOURCES EXCLUDE REGEX "/(gui_tk|ipx|ipxserver|softmodem|nullmodem|shell|programs|drive_virtual|mixer|keyboard)\\.cpp$")
 list(TRANSFORM DOSBOX_SOURCES PREPEND "${DOSBOX}/")
 add_library(dyna SHARED
-    bridge.cpp platform.cpp dos_shell.cpp dos_programs.cpp dos_virtual_drive.cpp
+    bridge.cpp platform.cpp dos_mixer.cpp dos_keyboard.cpp dos_shell.cpp dos_programs.cpp dos_virtual_drive.cpp
     ${DOSBOX_SOURCES}
     "${DOSBOX}/src/dos/drive_overlay.cpp"
     "${DOSBOX}/src/hardware/mame/fmopl.cpp"

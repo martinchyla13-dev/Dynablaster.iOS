@@ -41,6 +41,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private Button handle, pause, done;
     private File game;
     private Thread session;
+    private static Thread activeWorker;
+    private SessionDiagnostics diagnostics;
     private boolean hasFrame, running, paused, foreground, focused, modal, expanded, importing, restart;
     private boolean controllerConnected;
     private String pendingPassword;
@@ -128,14 +130,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     @Override protected void onDestroy() {
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
-        if (session != null) {
-            NativeDos.stop();
-            try {
-                session.join();
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-            }
-        }
+        if (session != null) NativeDos.stop();
         super.onDestroy();
     }
 
@@ -253,6 +248,11 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     private void startSession() {
         if (session != null || game == null || importing || isDestroyed()) return;
+        if (activeWorker != null) {
+            // A previous Activity may still be cleaning up its DOS session.
+            root.postDelayed(this::startSession, 100);
+            return;
+        }
         running = true;
         hasFrame = false;
         paused = false;
@@ -266,12 +266,20 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         String path = game.getAbsolutePath();
         session = new Thread(() -> {
             String error = NativeDos.run(path);
-            runOnUiThread(() -> sessionEnded(error));
+            runOnUiThread(() -> {
+                activeWorker = null;
+                sessionEnded(error);
+            });
         }, "DOSBox");
+        activeWorker = session;
+        diagnostics = new SessionDiagnostics();
+        diagnostics.start();
         session.start();
     }
 
     private void sessionEnded(String error) {
+        diagnostics.stop();
+        diagnostics = null;
         session = null;
         running = false;
         hasFrame = false;
@@ -295,6 +303,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     void frameAvailable() {
+        if (diagnostics != null) diagnostics.framePresented();
         if (!hasFrame) {
             hasFrame = true;
             updateToolbar();
