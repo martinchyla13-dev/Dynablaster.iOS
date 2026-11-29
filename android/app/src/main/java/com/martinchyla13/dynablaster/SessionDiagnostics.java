@@ -7,11 +7,9 @@ import android.util.Log;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 final class SessionDiagnostics {
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final AtomicBoolean pending = new AtomicBoolean();
     private volatile long uiBeat = SystemClock.elapsedRealtime();
     private volatile long displayBeat = uiBeat;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -20,14 +18,16 @@ final class SessionDiagnostics {
         return thread;
     });
 
+    private final Runnable beat = new Runnable() {
+        @Override public void run() {
+            uiBeat = SystemClock.elapsedRealtime();
+            main.postDelayed(this, 500);
+        }
+    };
+
     void start() {
+        main.post(beat);
         worker.scheduleAtFixedRate(() -> {
-            if (pending.compareAndSet(false, true)) {
-                main.post(() -> {
-                    uiBeat = SystemClock.elapsedRealtime();
-                    pending.set(false);
-                });
-            }
             long now = SystemClock.elapsedRealtime();
             Log.i("DynaHealth", "UI age=" + (now - uiBeat) + "ms display age=" +
                 (now - displayBeat) + "ms " + NativeDos.diagnostics() +
@@ -36,5 +36,8 @@ final class SessionDiagnostics {
     }
 
     void framePresented() { displayBeat = SystemClock.elapsedRealtime(); }
-    void stop() { worker.shutdownNow(); }
+    void stop() {
+        main.removeCallbacks(beat);
+        worker.shutdownNow();
+    }
 }

@@ -43,6 +43,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private Thread session;
     private static Thread activeWorker;
     private SessionDiagnostics diagnostics;
+    private Boolean loggedSuspension;
     private boolean hasFrame, running, paused, foreground, focused, modal, expanded, importing, restart;
     private boolean controllerConnected;
     private String pendingPassword;
@@ -254,8 +255,10 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             return;
         }
         running = true;
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hasFrame = false;
         paused = false;
+        loggedSuspension = null;
         NativeDos.prepare();
         NativeDos.volume(preferences.getFloat("volume", 1));
         clearInput();
@@ -282,6 +285,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         diagnostics = null;
         session = null;
         running = false;
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hasFrame = false;
         if (isDestroyed()) return;
         if (restart) {
@@ -319,6 +323,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         boolean suspended = isSuspended();
         if (suspended) clearInput();
         NativeDos.pause(suspended);
+        if (loggedSuspension == null || loggedSuspension != suspended) {
+            loggedSuspension = suspended;
+            android.util.Log.i("DynaHealth", "suspended=" + suspended + " foreground=" + foreground +
+                " focus=" + focused + " userPause=" + paused + " dialog=" + modal +
+                " editor=" + gameView.editing);
+        }
         if (!suspended && pendingPassword != null) {
             for (char value : pendingPassword.toCharArray()) NativeDos.character(value);
             pendingPassword = null;
