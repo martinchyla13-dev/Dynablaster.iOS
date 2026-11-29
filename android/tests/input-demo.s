@@ -80,13 +80,19 @@ space:
     mov byte ptr cs:[overlap], 12
     jmp acknowledge
 alt:
+    cmp al, 0x9d
+    je detonate_up
     cmp al, 0xb8
     jne alt_make
+detonate_up:
     mov byte ptr cs:[alt_color], 9
     jmp acknowledge
 alt_make:
+    cmp al, 0x1d
+    je detonate_down
     cmp al, 0x38
     jne acknowledge
+detonate_down:
     mov byte ptr cs:[alt_color], 11
     cmp byte ptr cs:[right_color], 10
     jne acknowledge

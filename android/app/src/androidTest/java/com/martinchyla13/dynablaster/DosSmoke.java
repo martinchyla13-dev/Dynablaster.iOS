@@ -144,11 +144,11 @@ public final class DosSmoke extends Instrumentation {
         String beforeDetonate = NativeDos.inputTrace();
         touch(MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
               points[2], points[3], points[4], points[5], points[6], points[7]);
-        assertPortPulse(beforeDetonate, "38", "B8", 200);
-        await("Alt 0x38 při držené šipce a tlačítku Bomba", () -> color(.85f) == ALT_COUNTS[1]);
-        await("Alt 0xb8 po pulzu", () -> color(.65f) == 0x5555ff);
+        assertPortPulse(beforeDetonate, "1D", "9D", 200);
+        await("Ctrl 0x1d při držené šipce a tlačítku Bomba", () -> color(.85f) == ALT_COUNTS[1]);
+        await("Ctrl 0x9d po pulzu", () -> color(.65f) == 0x5555ff);
         SystemClock.sleep(650);
-        require(color(.85f) == ALT_COUNTS[1], "Dlouhý dotyk zopakoval Alt.");
+        require(color(.85f) == ALT_COUNTS[1], "Dlouhý dotyk zopakoval Ctrl.");
         touch(MotionEvent.ACTION_POINTER_UP | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
               points[2], points[3], points[4], points[5], points[6], points[7]);
         touch(MotionEvent.ACTION_POINTER_UP, points[2], points[3], points[4], points[5]);
@@ -166,7 +166,7 @@ public final class DosSmoke extends Instrumentation {
         await("Směr při diagnostice odpalu", () -> color(.15f) == 0x55ff55);
         for (int i = 0; i < durations.length; i++) {
             prefs.edit().putInt("detonatePulse", i).apply();
-            verifyDetonatorTap(p, "38", "B8", durations[i]);
+            verifyDetonatorTap(p, "1D", "9D", durations[i]);
             require(color(.15f) == 0x55ff55, "Odpálit přerušilo držený směr.");
         }
         prefs.edit().putInt("detonateKey", 1).putInt("detonatePulse", 0).apply();

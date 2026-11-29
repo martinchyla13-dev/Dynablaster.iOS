@@ -38,6 +38,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private static final int[] DOS_KEYS = {6, 9, 5, 7, 10};
     private static final String[] PULSE_LABELS = {"100 ms", "200 ms", "500 ms"};
     private static final int[] PULSES = {100, 200, 500};
+    private static final int DEFAULT_DETONATE_KEY = 4; // Left Ctrl in DOS_KEYS.
     private static final int DEFAULT_DETONATE_PULSE = 1;
     private SharedPreferences preferences;
     private FrameLayout root, safe;
@@ -381,10 +382,10 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     private void writeDiagnostics(Uri destination) {
-        String header = "Dyna Blaster / sestavení 3\n" +
+        String header = "Dyna Blaster / sestavení 5\n" +
             android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL +
             " / Android " + android.os.Build.VERSION.RELEASE + "\n" +
-            "Odpálit: " + DOS_LABELS[preferences.getInt("detonateKey", 0)] +
+            "Odpálit: " + DOS_LABELS[preferences.getInt("detonateKey", DEFAULT_DETONATE_KEY)] +
             " / " + detonateMs() + " ms\n";
         new Thread(() -> {
             try (var output = getContentResolver().openOutputStream(destination, "wt")) {
@@ -567,7 +568,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         actionSources[key] = after;
         if ((before == 0) == (after == 0)) return;
         if (key == 6) {
-            NativeDos.actionPulse(DOS_KEYS[preferences.getInt("detonateKey", 0)],
+            NativeDos.actionPulse(DOS_KEYS[preferences.getInt("detonateKey", DEFAULT_DETONATE_KEY)],
                 detonateMs(), source, after != 0);
         } else {
             NativeDos.key(key, after != 0);
@@ -648,7 +649,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 gameView.invalidate();
             }).setNegativeButton("Zavřít", null).show());
         choices.addView(mode);
-        choices.addView(diagnosticChoice("Klávesa tlačítka Odpálit", "detonateKey", DOS_LABELS, 0));
+        choices.addView(diagnosticChoice("Klávesa tlačítka Odpálit", "detonateKey", DOS_LABELS, DEFAULT_DETONATE_KEY));
         choices.addView(diagnosticChoice("Délka stisku Odpálit", "detonatePulse", PULSE_LABELS, DEFAULT_DETONATE_PULSE));
         if (running) {
             choices.addView(button("Zobrazit DOS klávesnici", () -> {
