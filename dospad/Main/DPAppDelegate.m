@@ -26,6 +26,7 @@
     NSTimer *_uiHeartbeat;
     BOOL _audioInterrupted;
     BOOL _inForeground;
+    BOOL _audioRouteActive;
 }
 
 @synthesize cycles, frameskip, maxPercent;
@@ -69,6 +70,7 @@
         dispatch_source_cancel(_healthTimer);
         _healthTimer = nil;
     }
+    _audioRouteActive = NO;
     dyna_ios_audio_route(0);
     [self.emulatorController setApplicationActive:NO];
 }
@@ -81,8 +83,10 @@
     [self.emulatorController setApplicationActive:YES];
     dyna_ios_ui_heartbeat();
     if (!_uiHeartbeat) {
+        __weak DPAppDelegate *weakSelf = self;
         _uiHeartbeat = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
             dyna_ios_ui_heartbeat();
+            [weakSelf retryAudioRoute];
         }];
         [NSRunLoop.mainRunLoop addTimer:_uiHeartbeat forMode:NSRunLoopCommonModes];
     }
@@ -96,11 +100,17 @@
     }
 }
 
+- (void)retryAudioRoute
+{
+    if (!_audioRouteActive) [self activateAudioRoute];
+}
+
 - (void)activateAudioRoute
 {
     if (!_inForeground || _audioInterrupted) return;
     NSError *error = nil;
     BOOL active = [AVAudioSession.sharedInstance setActive:YES error:&error];
+    _audioRouteActive = active;
     dyna_ios_audio_route(active);
     if (!active) NSLog(@"DynaHealth AVAudioSession activation: %@", error.localizedDescription);
 }
@@ -110,8 +120,12 @@
     NSUInteger type = [notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
     dispatch_async(dispatch_get_main_queue(), ^{
         self->_audioInterrupted = type == AVAudioSessionInterruptionTypeBegan;
-        if (self->_audioInterrupted) dyna_ios_audio_route(0);
-        else [self activateAudioRoute];
+        if (self->_audioInterrupted) {
+            self->_audioRouteActive = NO;
+            dyna_ios_audio_route(0);
+        } else {
+            [self activateAudioRoute];
+        }
     });
 }
 

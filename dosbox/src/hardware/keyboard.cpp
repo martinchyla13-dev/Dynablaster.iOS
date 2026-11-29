@@ -383,12 +383,14 @@ static void KEYBOARD_TickHandler(void) {
 	}
 }
 
-#ifdef IPHONEOS
+#if defined(IPHONEOS) || defined(DYNA_IOS_CORE_TEST)
 bool KEYBOARD_HasInputRoom()
 {
 	return keyb.used <= KEYBUFSIZE - 8;
 }
+#endif
 
+#ifdef IPHONEOS
 static void KEYBOARD_ShutDown(Section *)
 {
 	TIMER_DelTickHandler(KEYBOARD_TickHandler);

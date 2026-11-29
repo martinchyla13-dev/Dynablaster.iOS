@@ -64,6 +64,7 @@ extern "C" {
 #include "../ios/dyna_ios.h"
 #include <chrono>
 #include <mutex>
+#include <os/log.h>
 void VFILE_ClearIOS();
 void PROGRAMS_ClearIOS();
 #endif
@@ -180,7 +181,7 @@ extern "C" void dyna_ios_log_health()
 	const auto age = [now](uint64_t then) -> long long {
 		return then && then <= now ? static_cast<long long>(now - then) : -1;
 	};
-	LOG_MSG("DynaHealth session=%u state=%d pause=%d waiting=%d DOS=%lldms VGA=%lldms UI=%lldms audio=%lldms frames=%u queue=%u sent=%llu dropped=%llu timers=%u underruns=%u pcmDrops=%u audioRestarts=%u",
+	os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "DynaHealth session=%u state=%d pause=%d waiting=%d DOS=%lldms VGA=%lldms UI=%lldms audio=%lldms frames=%u queue=%u sent=%llu dropped=%llu timers=%u underruns=%u pcmDrops=%u audioRestarts=%u",
 		session.load(), state.load(), pauseRequested.load(), pauseWaiting.load(),
 		age(lastDOS), age(lastFrame), age(lastUI), age(lastAudio), frameCount.load(), queues.load(),
 		static_cast<unsigned long long>(sent.load()), static_cast<unsigned long long>(dropped.load()),
@@ -622,7 +623,7 @@ static unsigned char logo[32*32*4]= {
 #include "dosbox_logo.h"
 };
 static void GFX_SetIcon() {
-#if !defined(MACOSX)
+#if !defined(MACOSX) && !defined(IPHONEOS)
 	/* Set Icon (must be done before any sdl_setvideomode call) */
 	/* But don't set it on OS X, as we use a nicer external icon there. */
 	/* Made into a separate call, so it can be called again when we restart the graphics output on win32 */

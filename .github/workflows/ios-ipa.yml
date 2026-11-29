@@ -27,6 +27,12 @@ jobs:
           set -euo pipefail
           c++ -std=c++14 -O2 -Wall -Wextra -Werror -pthread tests/dyna_io_test.cpp -o "$RUNNER_TEMP/dyna_io_test"
           "$RUNNER_TEMP/dyna_io_test"
+          core_flags=(-std=c++14 -O2 -ffunction-sections -fdata-sections -DDYNA_IOS_CORE_TEST
+            -Idosbox -Idosbox/include -Itests/dos-host -Wl,-dead_strip)
+          c++ "${core_flags[@]}" tests/dyna_keyboard_test.cpp -o "$RUNNER_TEMP/dyna_keyboard_test"
+          "$RUNNER_TEMP/dyna_keyboard_test"
+          c++ "${core_flags[@]}" tests/dyna_pic_test.cpp dosbox/src/hardware/pic.cpp -o "$RUNNER_TEMP/dyna_pic_test"
+          "$RUNNER_TEMP/dyna_pic_test"
       - name: Build iPhone Release
         run: |
           set -euo pipefail

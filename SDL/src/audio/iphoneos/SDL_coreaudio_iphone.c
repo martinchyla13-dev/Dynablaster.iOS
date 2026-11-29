@@ -44,14 +44,21 @@ outputCallback(void *inRefCon,
                AudioBufferList * ioDataList)
 {
     SDL_AudioDevice *this = (SDL_AudioDevice *) inRefCon;
-    AudioBuffer *ioData = &ioDataList->mBuffers[0];
+    AudioBuffer *ioData;
     UInt32 remaining, len;
     void *ptr;
 
-    /* Is there ever more than one buffer, and what do you do with it? */
+    if (!ioDataList) return noErr;
     if (ioDataList->mNumberBuffers != 1) {
+        UInt32 index;
+        for (index = 0; index < ioDataList->mNumberBuffers; ++index) {
+            AudioBuffer *buffer = &ioDataList->mBuffers[index];
+            if (buffer->mData) SDL_memset(buffer->mData, this->spec.silence, buffer->mDataByteSize);
+        }
         return noErr;
     }
+    ioData = &ioDataList->mBuffers[0];
+    if (!ioData->mData) return noErr;
 
     /* Only do anything if audio is enabled and not paused */
     if (!this->enabled || this->paused) {
@@ -134,7 +141,8 @@ COREAUDIO_CloseDevice(_THIS)
                                           scope, bus, &callback,
                                           sizeof(callback));
 
-            //CloseComponent(this->hidden->audioUnit);
+            AudioUnitUninitialize(this->hidden->audioUnit);
+            AudioComponentInstanceDispose(this->hidden->audioUnit);
             this->hidden->audioUnitOpened = 0;
         }
         SDL_free(this->hidden->buffer);
@@ -234,6 +242,11 @@ prepare_audiounit(_THIS, const char *devname, int iscapture,
     /* Allocate a sample buffer */
     this->hidden->bufferOffset = this->hidden->bufferSize = this->spec.size;
     this->hidden->buffer = SDL_malloc(this->hidden->bufferSize);
+    if (!this->hidden->buffer || !this->hidden->bufferSize) {
+        COREAUDIO_CloseDevice(this);
+        SDL_OutOfMemory();
+        return 0;
+    }
 
     result = AudioUnitInitialize(this->hidden->audioUnit);
     CHECK_RESULT("AudioUnitInitialize");

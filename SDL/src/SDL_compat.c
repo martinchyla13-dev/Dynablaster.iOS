@@ -496,6 +496,39 @@ SDL_ResizeVideoMode(int width, int height, int bpp, Uint32 flags)
     return 0;
 }
 
+#ifdef IPHONEOS
+// SDL 1.2 compatibility state outlives the SDL 2 video subsystem unless cleared here.
+void SDL_CompatVideoQuitIOS(void)
+{
+    SDL_PublicSurface = NULL;
+    if (SDL_ShadowSurface) {
+        SDL_FreeSurface(SDL_ShadowSurface);
+        SDL_ShadowSurface = NULL;
+    }
+    if (SDL_VideoSurface) {
+        SDL_DelPaletteWatch(SDL_VideoSurface->format->palette, SDL_VideoPaletteChanged, NULL);
+        SDL_FreeSurface(SDL_VideoSurface);
+        SDL_VideoSurface = NULL;
+    }
+    if (SDL_VideoContext) {
+        SDL_GL_DeleteContext(SDL_VideoContext);
+        SDL_VideoContext = NULL;
+    }
+    if (SDL_VideoWindow) {
+        SDL_DestroyWindow(SDL_VideoWindow);
+        SDL_VideoWindow = NULL;
+    }
+    SDL_VideoTexture = NULL;
+    SDL_VideoFlags = 0;
+    SDL_free(wm_title);
+    wm_title = NULL;
+    if (SDL_VideoIcon) {
+        SDL_FreeSurface(SDL_VideoIcon);
+        SDL_VideoIcon = NULL;
+    }
+}
+#endif
+
 SDL_Surface *
 SDL_SetVideoMode(int width, int height, int bpp, Uint32 flags)
 {
