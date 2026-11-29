@@ -33,7 +33,7 @@ jobs:
       - name: Build x86_64 simulator app with smoke driver
         run: |
           set -euo pipefail
-          xcodebuild -project dospad.xcodeproj -scheme iDOS -configuration Release \
+          xcodebuild -quiet -project dospad.xcodeproj -scheme iDOS -configuration Release \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DynaSim" ARCHS=x86_64 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ENABLE_USER_SCRIPT_SANDBOXING=NO \
@@ -46,8 +46,16 @@ jobs:
           devices = json.load(sys.stdin)["devices"]
           print(next(d["udid"] for os, group in sorted(devices.items(), reverse=True)
               if "iOS" in os for d in group if "iPhone" in d["name"]))')
+          echo "Booting simulator $device"
           xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
+          python3 - "$device" <<'PY_BOOT'
+          import subprocess, sys
+          try:
+              subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=180, check=True)
+          except subprocess.TimeoutExpired:
+              print("Simulator boot status timed out. Checking whether install services are ready.", flush=True)
+              subprocess.run(["xcrun", "simctl", "list", "devices", "booted"], check=True)
+          PY_BOOT
           app="$RUNNER_TEMP/DynaSim/Build/Products/Release-iphonesimulator/iDOS.app"
           codesign --force --sign - "$app"
           xcrun simctl install "$device" "$app"
