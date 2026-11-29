@@ -63,7 +63,8 @@ vlákna, zobrazeného a vyrobeného snímku, obsluhy DOS smyčky a počty časov
 výpadků bufferu, zvukových callbacků a velikost nativní haldy. Při pauze
 signalizuje `waiting=1` očekávané čekání DOSu. Statický herní obraz může
 zvýšit stáří snímku při běžící smyčce DOSu. Značka `DynaAudio` hlásí
-odpojení a obnovení zvukového výstupu.
+odpojení a obnovení zvukového výstupu. AAudio otevírá a obnovuje vlastní
+vlákno, aby změny zvukové trasy nezdržely emulaci.
 
 GitHub Actions spouští nejméně třicet minut opakovaných dotyků v emulátoru.
 Test střídá dlouhé držení směru, pokládání a odpal, nabídku s pauzou,
