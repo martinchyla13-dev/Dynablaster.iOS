@@ -1,0 +1,601 @@
+package com.martinchyla13.dynablaster;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.hardware.input.InputManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.io.File;
+import java.util.Locale;
+
+public final class MainActivity extends Activity implements InputManager.InputDeviceListener {
+    private static final int DIRECTORY = 1, ZIP = 2;
+    private SharedPreferences preferences;
+    private FrameLayout root, safe;
+    private LinearLayout home, toolbar;
+    private GameView gameView;
+    private TextView status;
+    private Button handle, pause, done;
+    private File game;
+    private Thread session;
+    private boolean hasFrame, running, paused, foreground, focused, modal, expanded, importing, restart;
+    private boolean controllerConnected;
+    private String pendingPassword;
+    private int touchDirection, controllerDirection, analogDirection, dpadMask, activeDirection;
+    private final int[] actionSources = new int[9];
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        preferences = getSharedPreferences("ovladani", MODE_PRIVATE);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        safe = new FrameLayout(this);
+        root.addView(safe, fill());
+        setContentView(root);
+        gameView = new GameView(this, preferences);
+        safe.addView(gameView, fill());
+        buildHome();
+        buildToolbar();
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            Insets protection;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                protection = insets.getInsets(WindowInsets.Type.displayCutout() | WindowInsets.Type.systemGestures());
+            } else {
+                Insets gestures = insets.getSystemGestureInsets();
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                protection = cutout == null ? gestures : Insets.max(gestures, Insets.of(cutout.getSafeInsetLeft(),
+                    cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom()));
+            }
+            FrameLayout.LayoutParams safeLayout = fill();
+            safeLayout.setMargins(protection.left, protection.top, protection.right, protection.bottom);
+            safe.setLayoutParams(safeLayout);
+            FrameLayout.LayoutParams handleLayout = new FrameLayout.LayoutParams(dp(58), dp(36),
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            handleLayout.topMargin = protection.top;
+            handle.setLayoutParams(handleLayout);
+            return insets;
+        });
+        root.requestApplyInsets();
+        getSystemService(InputManager.class).registerInputDeviceListener(this, null);
+        controllersChanged();
+        game = new GameFiles(this).installed();
+        showHome();
+        if (game != null) startSession();
+    }
+
+    private int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    private FrameLayout.LayoutParams fill() { return new FrameLayout.LayoutParams(-1, -1); }
+
+    private void immerse() {
+        if (!root.isAttachedToWindow()) return;
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean value) {
+        super.onWindowFocusChanged(value);
+        focused = value;
+        if (value) immerse();
+        updateSuspended();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        foreground = true;
+        root.post(this::immerse);
+        updateSuspended();
+    }
+
+    @Override protected void onPause() {
+        foreground = false;
+        updateSuspended();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        getSystemService(InputManager.class).unregisterInputDeviceListener(this);
+        if (session != null) {
+            NativeDos.stop();
+            try {
+                session.join();
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        super.onDestroy();
+    }
+
+    private Button button(String title, Runnable action) {
+        Button button = new Button(this);
+        button.setText(title);
+        button.setAllCaps(false);
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    private void buildHome() {
+        home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+        home.setGravity(Gravity.CENTER);
+        safe.addView(home, fill());
+        TextView title = new TextView(this);
+        title.setText("Dyna Blaster");
+        title.setTextSize(32);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        home.addView(title);
+        status = new TextView(this);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(dp(15), dp(10), dp(15), dp(10));
+        home.addView(status);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        actions.addView(button("Importovat složku", () -> choose(DIRECTORY)));
+        actions.addView(button("Importovat ZIP", () -> choose(ZIP)));
+        actions.addView(button("Hrát", () -> { if (game != null) startSession(); }));
+        home.addView(actions);
+        home.addView(button("Nastavení", this::settings));
+    }
+
+    private void buildToolbar() {
+        toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams bar = new FrameLayout.LayoutParams(-2, -2,
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        bar.topMargin = dp(34);
+        safe.addView(toolbar, bar);
+        pause = button("Pauza", this::togglePause);
+        toolbar.addView(pause);
+        toolbar.addView(button("Heslo", this::password));
+        toolbar.addView(button("Enter", () -> toolbarKey(7)));
+        toolbar.addView(button("Esc", () -> toolbarKey(8)));
+        toolbar.addView(button("Nastavení", this::settings));
+        handle = button("⌄", () -> setExpanded(!expanded));
+        handle.setContentDescription("Herní nabídka");
+        handle.setTextSize(24);
+        handle.setPadding(0, 0, 0, 0);
+        handle.setMinHeight(0);
+        handle.setMinimumHeight(0);
+        handle.setBackgroundColor(Color.TRANSPARENT);
+        root.addView(handle, new FrameLayout.LayoutParams(dp(58), dp(36),
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        done = button("Hotovo", () -> editLayout(false));
+        safe.addView(done, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        done.setVisibility(View.GONE);
+    }
+
+    private void showHome() {
+        home.setVisibility(View.VISIBLE);
+        status.setText(game == null ? "Vyberte původní DOS soubory hry se souborem DYNA.EXE."
+                : "Hra je připravena ke spuštění.");
+        handle.setVisibility(View.GONE);
+        toolbar.setVisibility(View.GONE);
+    }
+
+    private void choose(int request) {
+        if (importing || running) return;
+        Intent intent = new Intent(request == DIRECTORY ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
+        if (request == ZIP) {
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, request);
+        } catch (android.content.ActivityNotFoundException exception) {
+            message("V zařízení chybí výběr souborů.");
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if ((request == DIRECTORY || request == ZIP) && result == RESULT_OK && data != null)
+            importGame(data.getData(), request == DIRECTORY);
+    }
+
+    void importGame(Uri uri, boolean tree) {
+        if (uri == null || running || importing) return;
+        importing = true;
+        status.setText("Importuji soubory hry…");
+        new Thread(() -> {
+            try {
+                File imported = new GameFiles(this).install(uri, tree);
+                runOnUiThread(() -> {
+                    importing = false;
+                    if (isDestroyed()) return;
+                    game = imported;
+                    startSession();
+                });
+            } catch (Exception exception) {
+                runOnUiThread(() -> {
+                    importing = false;
+                    if (isDestroyed()) return;
+                    showHome();
+                    message("Import se nezdařil. " + exception.getLocalizedMessage());
+                });
+            }
+        }, "Import hry").start();
+    }
+
+    private void startSession() {
+        if (session != null || game == null || importing || isDestroyed()) return;
+        running = true;
+        hasFrame = false;
+        paused = false;
+        NativeDos.prepare();
+        NativeDos.volume(preferences.getFloat("volume", 1));
+        clearInput();
+        gameView.clearFrame();
+        home.setVisibility(View.GONE);
+        setExpanded(false);
+        updateSuspended();
+        String path = game.getAbsolutePath();
+        session = new Thread(() -> {
+            String error = NativeDos.run(path);
+            runOnUiThread(() -> sessionEnded(error));
+        }, "DOSBox");
+        session.start();
+    }
+
+    private void sessionEnded(String error) {
+        session = null;
+        running = false;
+        hasFrame = false;
+        if (isDestroyed()) return;
+        if (restart) {
+            restart = false;
+            startSession();
+            return;
+        }
+        gameView.clearFrame();
+        showHome();
+        if (error != null) message("Emulace se ukončila. Podrobnosti jsou v Logcatu.");
+    }
+
+    private void stopSession(boolean restartGame) {
+        if (!running) return;
+        restart = restartGame;
+        pendingPassword = null;
+        clearInput();
+        NativeDos.stop();
+    }
+
+    void frameAvailable() {
+        if (!hasFrame) {
+            hasFrame = true;
+            updateToolbar();
+        }
+    }
+
+    boolean sessionActive() { return running; }
+    boolean isSuspended() { return paused || modal || !foreground || !focused || gameView.editing; }
+    boolean canTouch() { return running && hasFrame && !isSuspended() && !expanded; }
+
+    private void updateSuspended() {
+        if (!running) return;
+        boolean suspended = isSuspended();
+        if (suspended) clearInput();
+        NativeDos.pause(suspended);
+        if (!suspended && pendingPassword != null) {
+            for (char value : pendingPassword.toCharArray()) NativeDos.character(value);
+            pendingPassword = null;
+        }
+        gameView.invalidate();
+    }
+
+    private void togglePause() {
+        if (!running) return;
+        paused = !paused;
+        updateSuspended();
+        updateToolbar();
+    }
+
+    private void toolbarKey(int key) {
+        if (running && !isSuspended()) NativeDos.key(key, true);
+    }
+
+    private void setExpanded(boolean value) {
+        expanded = value;
+        clearInput();
+        toolbar.animate().cancel();
+        updateToolbar();
+        if (value && toolbar.getVisibility() == View.VISIBLE) {
+            toolbar.setTranslationY(-dp(18));
+            toolbar.animate().translationY(0).setDuration(140).start();
+        } else {
+            toolbar.setTranslationY(0);
+        }
+    }
+
+    private void updateToolbar() {
+        boolean show = running && !gameView.editing;
+        handle.setVisibility(show ? View.VISIBLE : View.GONE);
+        handle.setText(expanded ? "⌃" : "⌄");
+        float alpha = preferences.getFloat("toolbarAlpha", .35f);
+        handle.setTextColor(0x59ffffff);
+        toolbar.setVisibility(show && expanded ? View.VISIBLE : View.GONE);
+        toolbar.setAlpha(Math.max(.35f, alpha));
+        pause.setText(paused ? "Pokračovat" : "Pauza");
+    }
+
+    void clearInput() {
+        if (gameView == null) return;
+        gameView.clearTouch();
+        touchDirection = controllerDirection = analogDirection = dpadMask = activeDirection = 0;
+        java.util.Arrays.fill(actionSources, 0);
+        if (running) NativeDos.release();
+    }
+
+    void touchDirection(int direction) {
+        touchDirection = direction;
+        updateDirection();
+    }
+
+    void touchAction(int key, boolean down) { action(key, 1, down); }
+
+    private void action(int key, int source, boolean down) {
+        int before = actionSources[key];
+        int after = down ? before | source : before & ~source;
+        actionSources[key] = after;
+        if ((before == 0) != (after == 0)) NativeDos.key(key, after != 0);
+    }
+
+    private void updateDirection() {
+        int next = touchDirection != 0 ? touchDirection : controllerDirection;
+        if (next == activeDirection) return;
+        if (activeDirection != 0) NativeDos.key(activeDirection, false);
+        if (next != 0) NativeDos.key(next, true);
+        activeDirection = next;
+    }
+
+    private void password() {
+        EditText field = new EditText(this);
+        field.setSingleLine();
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        field.setFilters(new InputFilter[] { new InputFilter.AllCaps(), new InputFilter.LengthFilter(32) });
+        field.setText(preferences.getString("password", ""));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Herní heslo")
+            .setMessage("Ve hře otevřete položku PASSWORD a poté zadejte uložené heslo.")
+            .setView(field).setNegativeButton("Zavřít", null).setNeutralButton("Uložit", (d, which) ->
+                preferences.edit().putString("password", validPassword(field)).apply())
+            .setPositiveButton("Zadat do hry", null).create();
+        showDialog(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!paused);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            pendingPassword = validPassword(field);
+            dialog.dismiss();
+        });
+    }
+
+    private String validPassword(EditText field) {
+        return field.getText().toString().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+    }
+
+    private void showDialog(AlertDialog dialog) {
+        modal = true;
+        updateSuspended();
+        dialog.setOnDismissListener(d -> {
+            modal = false;
+            updateSuspended();
+        });
+        dialog.show();
+    }
+
+    private void settings() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout choices = new LinearLayout(this);
+        choices.setOrientation(LinearLayout.VERTICAL);
+        choices.setPadding(dp(14), dp(4), dp(14), dp(8));
+        scroll.addView(choices);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Nastavení")
+            .setView(scroll).setPositiveButton("Hotovo", null).create();
+        String[] modes = {"Plovoucí joystick", "Pevný joystick", "Klasické šipky"};
+        Button mode = new Button(this);
+        mode.setAllCaps(false);
+        mode.setText(modes[preferences.getInt("mode", 0)]);
+        mode.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Ovládání pohybu")
+            .setSingleChoiceItems(modes, preferences.getInt("mode", 0), (list, which) -> {
+                preferences.edit().putInt("mode", which).apply();
+                mode.setText(modes[which]);
+                list.dismiss();
+                gameView.invalidate();
+            }).setNegativeButton("Zavřít", null).show());
+        choices.addView(mode);
+        choices.addView(button("Upravit rozložení", () -> { dialog.dismiss(); editLayout(true); }));
+        choices.addView(button("Výchozí rozložení", () -> {
+            SharedPreferences.Editor edit = preferences.edit();
+            for (int i = 0; i < 7; i++) edit.remove("x" + i).remove("y" + i);
+            for (String key : new String[] {"stickSize", "bombSize", "altSize", "arrowSize"}) edit.remove(key);
+            edit.apply();
+            dialog.dismiss();
+            gameView.invalidate();
+        }));
+        check(choices, "Roztáhnout obraz na celou plochu", "stretch", true);
+        check(choices, "Skrýt dotykové prvky při připojení ovladače", "hideTouch", false);
+        slider(choices, "Hlasitost", "volume", 0, 1, 1);
+        slider(choices, "Velikost joysticku", "stickSize", 64, 150, 112);
+        slider(choices, "Citlivost joysticku", "gain", .5f, 2, 1);
+        slider(choices, "Mrtvá zóna joysticku", "dead", 3, 30, 12);
+        slider(choices, "Výchylka páčky", "travel", .5f, 1.5f, .9f);
+        slider(choices, "Šířka aktivní oblasti joysticku", "zone", .25f, .5f, .48f);
+        slider(choices, "Neprůhlednost joysticku", "stickAlpha", 0, 1, .35f);
+        slider(choices, "Velikost šipek", "arrowSize", 34, 75, 44);
+        slider(choices, "Neprůhlednost šipek", "arrowAlpha", 0, 1, .35f);
+        slider(choices, "Velikost tlačítka Bomba", "bombSize", 44, 110, 68);
+        slider(choices, "Neprůhlednost tlačítka Bomba", "bombAlpha", 0, 1, .35f);
+        slider(choices, "Velikost tlačítka Odpálit", "altSize", 44, 110, 60);
+        slider(choices, "Neprůhlednost tlačítka Odpálit", "altAlpha", 0, 1, .35f);
+        slider(choices, "Neprůhlednost nabídky", "toolbarAlpha", .12f, 1, .35f);
+        slider(choices, "Haptická odezva bomby", "haptics", 0, 1, .35f);
+        if (running) {
+            choices.addView(button("Restartovat hru", () -> { dialog.dismiss(); stopSession(true); }));
+            choices.addView(button("Ukončit hru", () -> { dialog.dismiss(); stopSession(false); }));
+        }
+        showDialog(dialog);
+    }
+
+    private void check(LinearLayout choices, String label, String key, boolean initial) {
+        CheckBox check = new CheckBox(this);
+        check.setText(label);
+        check.setChecked(preferences.getBoolean(key, initial));
+        check.setOnCheckedChangeListener((view, value) -> {
+            preferences.edit().putBoolean(key, value).apply();
+            controllersChanged();
+            gameView.invalidate();
+        });
+        choices.addView(check);
+    }
+
+    private void slider(LinearLayout choices, String label, String key, float min, float max, float initial) {
+        TextView title = new TextView(this);
+        title.setText(label);
+        choices.addView(title);
+        SeekBar bar = new SeekBar(this);
+        bar.setContentDescription(label);
+        bar.setMax(100);
+        bar.setProgress(Math.round(100 * (preferences.getFloat(key, initial) - min) / (max - min)));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar view, int progress, boolean user) {
+                float value = min + (max - min) * progress / 100;
+                preferences.edit().putFloat(key, value).apply();
+                if ("volume".equals(key)) NativeDos.volume(value);
+                gameView.invalidate();
+                updateToolbar();
+            }
+            @Override public void onStartTrackingTouch(SeekBar view) {}
+            @Override public void onStopTrackingTouch(SeekBar view) {}
+        });
+        choices.addView(bar);
+    }
+
+    private void editLayout(boolean editing) {
+        clearInput();
+        gameView.editing = editing;
+        done.setVisibility(editing ? View.VISIBLE : View.GONE);
+        home.setVisibility(!running && !editing ? View.VISIBLE : View.GONE);
+        updateToolbar();
+        updateSuspended();
+        gameView.invalidate();
+    }
+
+    @Override public void onBackPressed() {
+        if (gameView.editing) editLayout(false);
+        else if (running && expanded) setExpanded(false);
+        else if (running) setExpanded(true);
+        else super.onBackPressed();
+    }
+
+    private void controllersChanged() {
+        boolean connected = false;
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice device = InputDevice.getDevice(id);
+            if (device != null && !device.isVirtual() && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
+                || device.supportsSource(InputDevice.SOURCE_JOYSTICK))) connected = true;
+        }
+        if (controllerConnected != connected) clearInput();
+        controllerConnected = connected;
+        gameView.controlsVisible = !(connected && preferences.getBoolean("hideTouch", false));
+        gameView.invalidate();
+    }
+
+    @Override public void onInputDeviceAdded(int id) { controllersChanged(); }
+    @Override public void onInputDeviceChanged(int id) { clearInput(); controllersChanged(); }
+    @Override public void onInputDeviceRemoved(int id) { clearInput(); controllersChanged(); }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (!running || !hasFrame || !foreground || !focused || modal || gameView.editing
+                || (!event.isFromSource(InputDevice.SOURCE_GAMEPAD)
+                    && !event.isFromSource(InputDevice.SOURCE_DPAD)
+                    && !event.isFromSource(InputDevice.SOURCE_JOYSTICK)))
+            return super.dispatchKeyEvent(event);
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_BUTTON_START || code == KeyEvent.KEYCODE_BUTTON_MODE) {
+            if (down && event.getRepeatCount() == 0) togglePause();
+            return true;
+        }
+        int direction = switch (code) {
+            case KeyEvent.KEYCODE_DPAD_LEFT -> 1;
+            case KeyEvent.KEYCODE_DPAD_RIGHT -> 2;
+            case KeyEvent.KEYCODE_DPAD_UP -> 3;
+            case KeyEvent.KEYCODE_DPAD_DOWN -> 4;
+            default -> 0;
+        };
+        if (direction > 0) {
+            int mask = 1 << direction;
+            if (!paused && !expanded) {
+                dpadMask = down ? dpadMask | mask : dpadMask & ~mask;
+                updateControllerDirection();
+            }
+            return true;
+        }
+        int key = switch (code) {
+            case KeyEvent.KEYCODE_BUTTON_A -> 5;
+            case KeyEvent.KEYCODE_BUTTON_B -> 6;
+            case KeyEvent.KEYCODE_BUTTON_X -> 7;
+            case KeyEvent.KEYCODE_BUTTON_Y -> 8;
+            default -> 0;
+        };
+        if (key == 0) return super.dispatchKeyEvent(event);
+        if (!paused && !expanded && event.getRepeatCount() == 0) action(key, 2, down);
+        return true;
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getAction() == MotionEvent.ACTION_MOVE) {
+            if (canTouch()) {
+                float x = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+                float y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+                if (x == 0 && y == 0) {
+                    x = event.getAxisValue(MotionEvent.AXIS_X);
+                    y = event.getAxisValue(MotionEvent.AXIS_Y);
+                }
+                analogDirection = NativeDos.direction(x, y, .23f, 1, analogDirection);
+                updateControllerDirection();
+            }
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    private void updateControllerDirection() {
+        controllerDirection = dpadMask != 0 ? Integer.numberOfTrailingZeros(dpadMask) : analogDirection;
+        updateDirection();
+    }
+
+    private void message(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
+}

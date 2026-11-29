@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <provider android:authorities="com.martinchyla13.dynablaster.test.fixture"/>
+    </queries>
+</manifest>

@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+android {
+    namespace 'com.martinchyla13.dynablaster'
+    compileSdk 36
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'com.martinchyla13.dynablaster'
+        minSdk 29
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+        testInstrumentationRunner 'com.martinchyla13.dynablaster.DosSmoke'
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    sourceSets.main.resources.srcDir layout.buildDirectory.dir('licenses')
+}
+
+tasks.register('copyLicenses', Copy) {
+    from('../../LICENSE', '../../SDL/COPYING', '../../Resources/COPYRIGHT.TXT')
+    into(layout.buildDirectory.dir('licenses/META-INF/licenses'))
+}
+tasks.named('preBuild').configure { dependsOn 'copyLicenses' }
+
+def fixtureDirectory = layout.buildDirectory.dir('dos-test-fixture')
+android.sourceSets.androidTest.assets.srcDir fixtureDirectory
+tasks.register('buildDosFixture', Exec) {
+    inputs.files('../tests/build-fixture.py', '../tests/input-demo.s')
+    outputs.dir(fixtureDirectory)
+    commandLine 'python3', '../tests/build-fixture.py', fixtureDirectory.get().asFile
+}
+tasks.matching { it.name == 'preDebugAndroidTestBuild' }.configureEach { dependsOn 'buildDosFixture' }

@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider android:name="com.martinchyla13.dynablaster.FixtureProvider"
+            android:authorities="com.martinchyla13.dynablaster.test.fixture"
+            android:exported="true"/>
+    </application>
+</manifest>

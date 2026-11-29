@@ -1,0 +1,183 @@
+package com.martinchyla13.dynablaster;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import java.util.function.BooleanSupplier;
+
+public final class DosSmoke extends Instrumentation {
+    private static final String FIXTURE = "content://com.martinchyla13.dynablaster.test.fixture";
+    private final int[] dimensions = new int[2], pixels = new int[720 * 480];
+    private final Bundle result = new Bundle();
+    private MainActivity activity;
+    private int generation = -1;
+    private long down;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        start();
+    }
+
+    @Override public void onStart() {
+        try {
+            startActivity();
+            await("Úvod bez hry", () -> onUi(() -> findText(activity.getWindow().getDecorView(), "Importovat ZIP")));
+            report("launchWithoutGame");
+            importFixture("/tree/root", true);
+            assertDemo();
+            assertControls();
+            report("folderGraphicsAudioAndMultiTouch");
+
+            runOnMainSync(activity::finish);
+            waitForIdleSync();
+            startActivity();
+            assertDemo();
+            report("automaticLaunchAndInputReset");
+
+            runOnMainSync(activity::finish);
+            waitForIdleSync();
+            new java.io.File(getTargetContext().getFilesDir(), "game/DYNA.EXE").delete();
+            new java.io.File(getTargetContext().getFilesDir(), "game").delete();
+            startActivity();
+            await("Úvod po odstranění testovací hry", () ->
+                onUi(() -> findText(activity.getWindow().getDecorView(), "Importovat ZIP")));
+            importFixture("/game.zip", false);
+            assertDemo();
+            assertControls();
+            report("zipGraphicsAudioAndMultiTouch");
+            result.putString("stream", "\nDyna Blaster Android smoke test: PASS\n");
+            finish(Activity.RESULT_OK, result);
+        } catch (Throwable error) {
+            result.putString("stream", "\nDyna Blaster Android smoke test: FAIL\n" +
+                android.util.Log.getStackTraceString(error));
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private void report(String name) {
+        result.putString(name, "PASS");
+        android.util.Log.i("DynaSmoke", name + " PASS");
+    }
+
+    private void startActivity() {
+        generation = -1;
+        Intent intent = new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        activity = (MainActivity) startActivitySync(intent);
+    }
+
+    private void importFixture(String path, boolean tree) {
+        runOnMainSync(() -> activity.importGame(Uri.parse(FIXTURE + path), tree));
+    }
+
+    private void assertDemo() throws Exception {
+        await("VGA 320×200 a modré pozadí", () -> color(.05f) == 0x5555ff);
+        await("PCM vzorky PC speakeru v AAudio", NativeDos::audioReady);
+        require(color(.55f) == 0xff55ff, "Po spuštění nebyly klávesy uvolněné.");
+    }
+
+    private void assertControls() throws Exception {
+        final float[] points = new float[6];
+        runOnMainSync(() -> {
+            GameView view = findGame(activity.getWindow().getDecorView());
+            int[] position = new int[2];
+            view.getLocationInWindow(position);
+            float width = view.getWidth(), height = view.getHeight();
+            float dp = view.getResources().getDisplayMetrics().density;
+            points[0] = position[0] + width * .23f;
+            points[1] = position[1] + height * .50f;
+            points[2] = position[0] + width * .60f;
+            points[3] = points[1];
+            points[4] = position[0] + width - dp * 38;
+            points[5] = position[1] + height - dp * 38;
+        });
+        await("Hra přijímá dotyk", () -> onUi(activity::canTouch));
+        down = SystemClock.uptimeMillis();
+        touch(MotionEvent.ACTION_DOWN, points[0], points[1]);
+        touch(MotionEvent.ACTION_MOVE, points[2], points[3]);
+        await("Pohyb vpravo i za hranicí páčky", () -> color(.15f) == 0x55ff55);
+        touch(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+              points[2], points[3], points[4], points[5]);
+        await("Pohyb a bomba současně", () ->
+            color(.15f) == 0x55ff55 && color(.35f) == 0xff5555 && color(.55f) == 0xffff55);
+        SystemClock.sleep(700);
+        require(color(.55f) == 0xffff55, "Držení tlačítka vytvořilo další stisk mezerníku.");
+        touch(MotionEvent.ACTION_POINTER_UP, points[2], points[3], points[4], points[5]);
+        await("Uvolnění směrové klávesy", () -> color(.15f) == 0x5555ff);
+        touch(MotionEvent.ACTION_UP, 1, points[4], points[5]);
+    }
+
+    private int color(float y) {
+        generation = NativeDos.frame(generation, dimensions, pixels);
+        int width = dimensions[0], height = dimensions[1];
+        if (width != 320 || height != 200) return -1;
+        return pixels[(int) (height * y) * width + width / 2] & 0xffffff;
+    }
+
+    private boolean onUi(BooleanSupplier condition) {
+        boolean[] answer = new boolean[1];
+        runOnMainSync(() -> answer[0] = condition.getAsBoolean());
+        return answer[0];
+    }
+
+    private void touch(int action, float... positions) { touch(action, 0, positions); }
+
+    private void touch(int action, int firstId, float... positions) {
+        int count = positions.length / 2;
+        MotionEvent.PointerProperties[] properties = new MotionEvent.PointerProperties[count];
+        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[count];
+        for (int i = 0; i < count; i++) {
+            properties[i] = new MotionEvent.PointerProperties();
+            properties[i].id = firstId + i;
+            properties[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            coords[i] = new MotionEvent.PointerCoords();
+            coords[i].x = positions[i * 2];
+            coords[i].y = positions[i * 2 + 1];
+            coords[i].pressure = coords[i].size = 1;
+        }
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, count,
+            properties, coords, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        runOnMainSync(() -> activity.dispatchTouchEvent(event));
+        event.recycle();
+    }
+
+    private static void await(String title, BooleanSupplier condition) {
+        long deadline = SystemClock.uptimeMillis() + 45000;
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (condition.getAsBoolean()) return;
+            SystemClock.sleep(50);
+        }
+        throw new AssertionError(title);
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static boolean findText(View view, String text) {
+        if (view.getVisibility() != View.VISIBLE) return false;
+        if (view instanceof TextView && text.contentEquals(((TextView) view).getText())) return true;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) if (findText(group.getChildAt(i), text)) return true;
+        }
+        return false;
+    }
+
+    private static GameView findGame(View view) {
+        if (view instanceof GameView) return (GameView) view;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                GameView found = findGame(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+}

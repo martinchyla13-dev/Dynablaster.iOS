@@ -1,0 +1,21 @@
+#pragma once
+
+#define HAVE_STDINT_H 1
+#define _HAVE_STDINT_H 1
+#define SDL_HAS_64BIT_TYPE 1
+#include <SDL.h>
+
+@CD_TYPES@
+
+extern "C" {
+int SDL_CDNumDrives();
+const char *SDL_CDName(int);
+SDL_CD *SDL_CDOpen(int);
+CDstatus SDL_CDStatus(SDL_CD *);
+int SDL_CDPlay(SDL_CD *, int, int);
+int SDL_CDPause(SDL_CD *);
+int SDL_CDResume(SDL_CD *);
+int SDL_CDStop(SDL_CD *);
+int SDL_CDEject(SDL_CD *);
+void SDL_CDClose(SDL_CD *);
+}
