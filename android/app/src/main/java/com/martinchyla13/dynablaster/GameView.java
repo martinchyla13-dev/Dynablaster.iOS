@@ -116,7 +116,7 @@ final class GameView extends View {
             float alpha = i == 4 ? pref("bombAlpha", .35f) : i == 5 ? pref("altAlpha", .35f) : pref("arrowAlpha", .35f);
             RectF b = bounds[i];
             if (i == 4 && bombPhoto != null) {
-                bombImage.setAlpha(Math.round(255 * alpha));
+                bombImage.setAlpha(Math.round(255 * (editing ? Math.max(alpha, .6f) : alpha)));
                 canvas.drawBitmap(bombPhoto, null, b, bombImage);
             } else {
                 circle(canvas, b.centerX(), b.centerY(), b.width() / 2, alpha, LABELS[i],
