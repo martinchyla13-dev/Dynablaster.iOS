@@ -26,6 +26,7 @@
 #include "timer.h"
 #ifdef IPHONEOS
 #include "setup.h"
+#include "../ios/dyna_ios.h"
 #endif
 
 #define KEYBUFSIZE 32
@@ -104,6 +105,9 @@ static Bitu read_p60(Bitu /*port*/,Bitu /*iolen*/) {
 		keyb.scheduled = true;
 		PIC_AddEvent(KEYBOARD_TransferBuffer,KEYDELAY);
 	}
+#ifdef IPHONEOS
+	dyna_ios_trace_port(keyb.p60data);
+#endif
 	return keyb.p60data;
 }
 
@@ -228,7 +232,7 @@ static Bitu read_p64(Bitu /*port*/,Bitu /*iolen*/) {
 	return status;
 }
 
-void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed) {
+void KEYBOARD_AddKeyWithRepeat(KBD_KEYS keytype, bool pressed, bool repeat) {
 	Bit8u ret=0;bool extend=false;
 	switch (keytype) {
 	case KBD_esc:ret=1;break;
@@ -360,11 +364,11 @@ void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed) {
 		break;
 	}
 	/* Add the actual key in the keyboard queue */
-	if (pressed) {
+	if (pressed && repeat) {
 		if (keyb.repeat.key == keytype) keyb.repeat.wait = keyb.repeat.rate;
 		else keyb.repeat.wait = keyb.repeat.pause;
 		keyb.repeat.key = keytype;
-	} else {
+	} else if (!pressed) {
 		if (keyb.repeat.key == keytype) {
 			/* repeated key being released */
 			keyb.repeat.key  = KBD_NONE;
@@ -374,6 +378,11 @@ void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed) {
 	}
 	if (extend) KEYBOARD_AddBuffer(0xe0);
 	KEYBOARD_AddBuffer(ret);
+}
+
+void KEYBOARD_AddKey(KBD_KEYS keytype, bool pressed)
+{
+	KEYBOARD_AddKeyWithRepeat(keytype, pressed, true);
 }
 
 static void KEYBOARD_TickHandler(void) {

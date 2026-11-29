@@ -33,6 +33,17 @@ jobs:
           "$RUNNER_TEMP/dyna_keyboard_test"
           c++ "${core_flags[@]}" tests/dyna_pic_test.cpp dosbox/src/hardware/pic.cpp -o "$RUNNER_TEMP/dyna_pic_test"
           "$RUNNER_TEMP/dyna_pic_test"
+      - name: Test VGA bomb calibration and replacement
+        run: |
+          set -euo pipefail
+          c++ -std=c++14 -O2 -Wall -Wextra -Werror tests/dyna_bomb_test.cpp -o "$RUNNER_TEMP/dyna_bomb_test"
+          "$RUNNER_TEMP/dyna_bomb_test"
+      - name: Test local ZIP game import
+        run: |
+          set -euo pipefail
+          python3 tests/dyna_zip_fixtures.py "$RUNNER_TEMP/dyna_zip"
+          clang -fobjc-arc -framework Foundation tests/dyna_zip_test.m -lz -o "$RUNNER_TEMP/dyna_zip_test"
+          "$RUNNER_TEMP/dyna_zip_test" "$RUNNER_TEMP/dyna_zip"
       - name: Build iPhone Release
         run: |
           set -euo pipefail

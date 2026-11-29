@@ -27,7 +27,7 @@ int main()
     unsigned deadline = 0, altMake = 0, altBreak = 0, spaceAfterAlt = 0;
     bool moving = false, overlap = false;
     const KBD_KEYS map[] = {KBD_left, KBD_right, KBD_up, KBD_down, KBD_space, KBD_leftalt};
-    for (unsigned ms = 1; ms <= 900; ++ms) {
+    for (unsigned ms = 1; ms <= 1300; ++ms) {
         if (KEYBOARD_HasInputRoom() && !deadline) deadline = ms;
         input.service(ms, KEYBOARD_HasInputRoom,
             [&](Key key, bool down) { KEYBOARD_AddKey(map[key], down); });
@@ -44,12 +44,27 @@ int main()
                 overlap |= moving && !altBreak;
             }
         }
-        if (ms == 700) input.releaseAll();
+        if (ms == 1200) input.releaseAll();
     }
     assert(deadline == 9);
     assert(altMake == 33 && altBreak > altMake);
     assert(spaceAfterAlt == Input::actionLimit && overlap);
     assert(input.depth() == 0 && keyb.used == 0 && input.dropped == 32);
+    KEYBOARD_ClrBuffer();
+    KEYBOARD_AddKey(KBD_right, true);
+    KEYBOARD_AddKeyWithRepeat(KBD_leftctrl, true, false);
+    KEYBOARD_AddKeyWithRepeat(KBD_rightalt, true, false);
+    KEYBOARD_AddKeyWithRepeat(KBD_leftctrl, false, false);
+    KEYBOARD_AddKeyWithRepeat(KBD_rightalt, false, false);
+    assert(keyb.repeat.key == KBD_right);
+    const unsigned expected[] = {0xe0, 0x4d, 0x1d, 0xe0, 0x38, 0x9d, 0xe0, 0xb8};
+    for (unsigned byte : expected) {
+        assert(scheduled);
+        auto transfer = scheduled;
+        scheduled = nullptr;
+        transfer(0);
+        assert(read_p60(0, 0) == byte);
+    }
     std::printf("Actual keyboard FIFO, simulated 1 ms IRQ reads: admission=%u ms, left Alt read=%u ms, concurrent Space=%u.\n",
                 deadline, altMake, spaceAfterAlt);
 }

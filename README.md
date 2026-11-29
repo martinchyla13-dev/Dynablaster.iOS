@@ -6,7 +6,7 @@ Nativní aplikace pro iPhone s iOS 15 a novějším spouští původní DOS verz
 
 1. V aplikaci Soubory připravte rozbalenou složku DOS verze hry. Soubor `DYNA.EXE` musí být přímo v ní, společně s ostatními soubory vaší kopie hry.
 2. Otevřete aplikaci, vyberte **Importovat složku hry** a označte připravenou složku. Aplikace vytvoří vlastní lokální kopii.
-3. Klepněte na **Hrát**. V plovoucím režimu položte prst do levé části obrazu a táhněte. Páčka se objeví pod prstem a při uvolnění zmizí. Dalšími prsty můžete držet nebo opakovaně mačkat **Bomba** (mezerník) a **Odpálit** (Alt).
+3. Klepněte na **Hrát**. V plovoucím režimu položte prst do levé části obrazu a táhněte. Páčka se objeví pod prstem a při uvolnění zmizí. Dalšími prsty můžete držet nebo opakovaně mačkat **Bomba** (mezerník) a **Odpálit** (mapovatelná klávesa).
 4. Úchyt nahoře lze klepnutím nebo tahem otevřít a zavřít. Lišta obsahuje **Pauza**, **Heslo**, **Enter**, **Esc** a **Nastavení**. Hra se pozastaví i při přechodu aplikace do pozadí.
 5. Kód zobrazený hrou si uložte přes **Heslo**. Pro pokračování otevřete ve hře položku **PASSWORD**, použijte **Heslo → Zadat do hry** a potvrďte přes Enter podle nabídky hry. Dodávaný DOSBox nepodporuje uložení úplného stavu emulace a aplikace takové snímky neukládá.
 
@@ -41,3 +41,9 @@ c++ -std=c++14 -O2 -pthread tests/dyna_io_test.cpp -o /tmp/dyna_io_test
 ```
 
 Workflow **iOS Simulator DOS smoke** sestavuje samostatný testovací program z `tests/dyna_input_probe.s`. Sonda v režimu VGA zaznamenává skutečné kódy kláves a po Esc ukončí DOS relaci. Sestavený IPA pro AltStore sondu ani ovladač automatických testů simulátoru neobsahuje.
+
+## Ovládání bomb a fotografie v iOS 3.8
+
+Nastavení **Bomba** a **Odpálit** nabízí pulzy 50, 100, 200 a 500 ms. Výchozí hodnoty jsou 100 a 200 ms. Nové instalace mají jako odpalovací klávesu levý Ctrl podle Androidu. Aktualizace s importovanou hrou zachová dosavadní levý Alt, dokud klávesu nezměníte. **Otevřít DOS klávesnici** umožní vyzkoušet levý Alt, pravý Alt, levý Ctrl, mezerník a Enter. **Exportovat diagnostiku** otevře sdílení souboru s nedávnými událostmi bez obsahu hesla.
+
+Hru lze importovat jako složku nebo ZIP s jednou složkou obsahující `DYNA.EXE`. **Vlastní vzhled bomby** ukládá kruhový ořez z Fotek nebo Soubory. Tlačítko a fotka na mapě se zapínají samostatně. Pro kalibraci položte bombu, ustupte, otevřete nastavení a klepněte přibližně na bombu a shodný prázdný podklad. Oba výřezy používají stejnou velikost. Mapa se dá přiblížit a posouvat. Rozměr a posun mřížky lze doladit. Pro blikající fáze uložte samostatné vzorky. Náhrada se vykresluje v hostitelském obrazu při shodě celého políčka. Nový import vyčistí kalibraci pro předchozí kopii hry.

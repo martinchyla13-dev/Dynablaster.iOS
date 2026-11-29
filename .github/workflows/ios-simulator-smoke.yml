@@ -2,7 +2,7 @@ name: iOS Simulator DOS smoke
 
 on:
   push:
-    branches: [dyna-blaster-ios-3.7]
+    branches: [dyna-blaster-ios-3.8]
   workflow_dispatch:
 
 permissions:

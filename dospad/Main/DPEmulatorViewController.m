@@ -19,6 +19,13 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <GameController/GameController.h>
 #import "DynaControlPreferences.h"
+#import "DynaBombAppearance.h"
+#import "DynaGameZIP.h"
+#include "../../dosbox/src/ios/dyna_ios.h"
+
+static NSString * const BombPulseKey = @"DynaBlaster.BombPulse";
+static NSString * const DetonatePulseKey = @"DynaBlaster.DetonatePulse";
+static NSString * const DetonationKey = @"DynaBlaster.DetonationKey";
 
 static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 
@@ -186,6 +193,8 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     BOOL _controllerCancelDown;
     UIButton *_pauseButton;
     UIButton *_bomb;
+    UIStackView *_dosKeyboard;
+    BOOL _restartGame;
     UIButton *_detonate;
     UIButton *_homeSettingsButton;
     DynaJoystick *_joystick;
@@ -218,6 +227,11 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     _heldKeys = [NSMutableSet set];
     _controllerKeys = [NSMutableSet set];
     [self registerControlPreferences];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![defaults objectForKey:DetonationKey])
+        [defaults setInteger:[self containsGameExecutable:self.gameFolder] ? 1 : 0 forKey:DetonationKey];
+    [defaults registerDefaults:@{BombPulseKey: @1, DetonatePulseKey: @2}];
+    DynaLoadBombAppearance();
     [self configureHome];
     [self configureControls];
     [self configureLoading];
@@ -270,7 +284,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     _status.textAlignment = NSTextAlignmentCenter;
     _status.numberOfLines = 0;
 
-    _importButton = [self buttonWithTitle:@"Importovat složku hry" action:@selector(pickGameFolder)];
+    _importButton = [self buttonWithTitle:@"Importovat hru (složka nebo ZIP)" action:@selector(pickGameFolder)];
     _playButton = [self buttonWithTitle:@"Hrát" action:@selector(play)];
     _homeSettingsButton = [self buttonWithTitle:@"Nastavení" action:@selector(showSettings)];
     _home = [[UIStackView alloc] initWithArrangedSubviews:@[title, _status, _importButton, _playButton, _homeSettingsButton]];
@@ -462,6 +476,20 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     [self styleRoundButton:_bomb title:@"Bomba" symbol:@"flame.fill"
                      color:[UIColor colorWithRed:0.65 green:0.23 blue:0.13 alpha:1]
                    opacity:[self preference:BombOpacityKey]];
+    UIImage *customPhoto = DynaBombButtonPhoto();
+    if (customPhoto && [self preference:BombOpacityKey] > 0) {
+        UIButtonConfiguration *configuration = _bomb.configuration;
+        UIBackgroundConfiguration *background = configuration.background;
+        background.image = customPhoto;
+        background.imageContentMode = UIViewContentModeScaleAspectFit;
+        configuration.background = background;
+        configuration.image = nil;
+        configuration.title = nil;
+        _bomb.configuration = configuration;
+        _bomb.alpha = MAX(0.02, [self preference:BombOpacityKey]);
+    } else {
+        _bomb.alpha = 1;
+    }
     [self styleRoundButton:_detonate title:@"Odpálit" symbol:@"bolt.fill"
                      color:[UIColor colorWithRed:0.18 green:0.32 blue:0.42 alpha:1]
                    opacity:[self preference:DetonateOpacityKey]];
@@ -575,6 +603,17 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     [self addSliderTo:form title:@"Hlasitost hry" key:VolumeKey min:0 max:1 unit:@"%"];
     [self addOptionsTo:form title:@"Dotyková tlačítka s připojeným ovladačem" key:HideTouchKey
                options:@[@"Zobrazit", @"Skrýt"]];
+    NSArray *pulses = @[@"50 ms", @"100 ms", @"200 ms", @"500 ms"];
+    [self addOptionsTo:form title:@"Délka stisku Bomba" key:BombPulseKey options:pulses];
+    [self addOptionsTo:form title:@"Délka stisku Odpálit" key:DetonatePulseKey options:pulses];
+    [self addOptionsTo:form title:@"Klávesa tlačítka Odpálit" key:DetonationKey
+               options:@[@"Levý Ctrl", @"Levý Alt", @"Pravý Alt", @"Mezerník", @"Enter"]];
+    [form addArrangedSubview:[self buttonWithTitle:@"Vlastní vzhled bomby" action:@selector(showBombAppearance)]];
+    [form addArrangedSubview:[self buttonWithTitle:@"Exportovat diagnostiku" action:@selector(shareDiagnostics:)]];
+    if (_running && !_waitingForGameFrame) {
+        [form addArrangedSubview:[self buttonWithTitle:@"Otevřít DOS klávesnici" action:@selector(showDOSKeyboard)]];
+        [form addArrangedSubview:[self buttonWithTitle:@"Restartovat hru" action:@selector(requestGameRestart)]];
+    }
     [form addArrangedSubview:[self buttonWithTitle:@"Upravit rozložení" action:@selector(editFromSettings)]];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:page];
     navigation.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -588,6 +627,131 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
         [self setToolbarExpanded:NO animated:YES];
         [self updatePause];
     }];
+}
+
+- (SDL_scancode)detonationKey
+{
+    const SDL_scancode keys[] = {SDL_SCANCODE_LCTRL, SDL_SCANCODE_LALT, SDL_SCANCODE_RALT,
+                                 SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN};
+    NSInteger selected = [NSUserDefaults.standardUserDefaults integerForKey:DetonationKey];
+    return keys[MAX(0, MIN(4, selected))];
+}
+
+- (unsigned)pulseFor:(NSString *)key
+{
+    const unsigned durations[] = {50, 100, 200, 500};
+    return durations[MAX(0, MIN(3, [NSUserDefaults.standardUserDefaults integerForKey:key]))];
+}
+
+- (void)sendControlKey:(SDL_scancode)key down:(BOOL)down source:(const char *)source
+{
+    if (key == SDL_SCANCODE_LALT || key == SDL_SCANCODE_SPACE) {
+        BOOL bomb = key == SDL_SCANCODE_SPACE;
+        dyna_ios_action_key(bomb ? key : [self detonationKey],
+            [self pulseFor:bomb ? BombPulseKey : DetonatePulseKey], down, source);
+    } else {
+        [DOSPadEmulator.sharedInstance sendKey:key pressed:down];
+    }
+}
+
+- (void)showBombAppearance
+{
+    UINavigationController *navigation = (UINavigationController *)self.presentedViewController;
+    if (![navigation isKindOfClass:UINavigationController.class]) return;
+    DynaBombAppearanceController *page = [[DynaBombAppearanceController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    page.gameRunning = _running && !_waitingForGameFrame;
+    __weak DPEmulatorViewController *weakSelf = self;
+    page.appearanceChanged = ^{ [weakSelf refreshControlPreferences]; };
+    [navigation pushViewController:page animated:YES];
+}
+
+- (void)shareDiagnostics:(UIButton *)sender
+{
+    NSMutableData *data = [NSMutableData dataWithLength:1024*640];
+    data.length = dyna_ios_copy_diagnostics(data.mutableBytes, data.length);
+    NSString *trace = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+    NSString *summary = [NSString stringWithFormat:@"Dyna Blaster %@ / iOS %@\nBomba: %u ms · Odpálit: %u ms · kód %d\n\n%@",
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+        UIDevice.currentDevice.systemVersion, [self pulseFor:BombPulseKey],
+        [self pulseFor:DetonatePulseKey], (int)[self detonationKey], trace];
+    NSURL *temporary = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+    NSURL *url = [temporary URLByAppendingPathComponent:[NSString stringWithFormat:@"DynaBlaster-%@.txt", NSUUID.UUID.UUIDString]];
+    if (![summary writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil]) return;
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = sender;
+    share.popoverPresentationController.sourceRect = sender.bounds;
+    share.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *error) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    };
+    UIViewController *source = self.presentedViewController ?: self;
+    [source presentViewController:share animated:YES completion:nil];
+}
+
+- (void)showDOSKeyboard
+{
+    [self dismissViewControllerAnimated:YES completion:^{
+        self->_showingSettings = NO;
+        self->_paused = NO;
+        [self setToolbarExpanded:NO animated:NO];
+        [self releaseKeys];
+        [self updatePause];
+        [self->_dosKeyboard removeFromSuperview];
+        NSMutableArray *keys = [NSMutableArray array];
+        NSArray *names = @[@"Levý Alt", @"Pravý Alt", @"Levý Ctrl", @"Mezerník", @"Enter"];
+        const SDL_scancode codes[] = {SDL_SCANCODE_LALT, SDL_SCANCODE_RALT, SDL_SCANCODE_LCTRL,
+                                      SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN};
+        for (NSUInteger i = 0; i < names.count; ++i) {
+            UIButton *button = [self buttonWithTitle:names[i] action:NULL];
+            button.tag = codes[i];
+            [button addTarget:self action:@selector(dosKeyDown:) forControlEvents:UIControlEventTouchDown];
+            [button addTarget:self action:@selector(dosKeyUp:) forControlEvents:UIControlEventTouchUpInside |
+                UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+            [keys addObject:button];
+        }
+        [keys addObject:[self buttonWithTitle:@"Zavřít" action:@selector(closeDOSKeyboard)]];
+        self->_dosKeyboard = [[UIStackView alloc] initWithArrangedSubviews:keys];
+        self->_dosKeyboard.distribution = UIStackViewDistributionFillEqually;
+        self->_dosKeyboard.spacing = 4;
+        [self->_controls addSubview:self->_dosKeyboard];
+        [self.view setNeedsLayout];
+    }];
+}
+
+- (void)dosKeyDown:(UIButton *)sender
+{
+    if (_running && ![self emulationSuspended])
+        dyna_ios_action_key((int)sender.tag, [self pulseFor:sender.tag == SDL_SCANCODE_SPACE ? BombPulseKey : DetonatePulseKey], 1, "DOS keyboard");
+}
+
+- (void)dosKeyUp:(UIButton *)sender
+{
+    dyna_ios_action_key((int)sender.tag, [self pulseFor:sender.tag == SDL_SCANCODE_SPACE ? BombPulseKey : DetonatePulseKey], 0, "DOS keyboard");
+}
+
+- (void)closeDOSKeyboard
+{
+    [_dosKeyboard removeFromSuperview];
+    _dosKeyboard = nil;
+    [self releaseKeys];
+}
+
+- (void)requestGameRestart
+{
+    UIViewController *source = self.presentedViewController ?: self;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Restartovat hru?"
+        message:@"Rozehraná relace skončí. Importované soubory a uložené heslo zůstanou dostupné."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Zrušit" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Restartovat" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self dismissViewControllerAnimated:YES completion:^{
+            self->_showingSettings = NO;
+            self->_restartGame = YES;
+            [self releaseKeys];
+            dyna_ios_request_stop();
+            dospad_resume();
+        }];
+    }]];
+    [source presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)editFromSettings
@@ -614,6 +778,10 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     for (NSUInteger i = 0; i < titles.count; i++) {
         if ((i < 4 && mode != DynaArrows) || (i == 6 && mode == DynaArrows)) continue;
         UIButton *handle = [self buttonWithTitle:titles[i] action:NULL];
+        if (i == 4 && DynaBombButtonPhoto()) {
+            handle.configuration = _bomb.configuration;
+            handle.accessibilityLabel = @"Poloha tlačítka Bomba";
+        }
         if (i == 6 && mode == DynaFloating) {
             UIButtonConfiguration *configuration = handle.configuration;
             configuration.title = @"Pevná páčka";
@@ -725,11 +893,11 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 {
     BOOL imported = [self containsGameExecutable:self.gameFolder];
     _status.text = _importing ? @"Kopíruji soubory…" :
-        (imported ? @"Hra je připravena ke spuštění." : @"Vyberte složku s původními DOS soubory a DYNA.EXE.");
+        (imported ? @"Hra je připravena ke spuštění." : @"Vyberte složku nebo ZIP s původními DOS soubory a DYNA.EXE.");
     _playButton.hidden = !imported;
     _playButton.enabled = !_importing;
     UIButtonConfiguration *configuration = _importButton.configuration;
-    configuration.title = imported ? @"Nahradit složku hry" : @"Importovat složku hry";
+    configuration.title = imported ? @"Nahradit složku hry" : @"Importovat hru (složka nebo ZIP)";
     _importButton.configuration = configuration;
     _importButton.enabled = !_importing;
 }
@@ -741,7 +909,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
             message:@"Nový import nahradí dosavadní soubory a nastavení DOS hry. Uložené heslo úrovně zůstane dostupné."
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"Zrušit" style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Vybrat složku" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Vybrat složku nebo ZIP" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self presentFolderPicker];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -753,7 +921,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 - (void)presentFolderPicker
 {
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder, UTTypeZIP] asCopy:NO];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }
@@ -780,17 +948,25 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
             NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
             [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *folder) {
                 NSError *copyError = nil;
-                if (![manager copyItemAtURL:folder toURL:staging error:&copyError]) {
+                NSURL *candidate = staging;
+                NSNumber *isDirectory = nil;
+                [folder getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
+                if (!isDirectory.boolValue && [folder.pathExtension.lowercaseString isEqualToString:@"zip"]) {
+                    candidate = DynaExtractGameZIP(folder, staging);
+                    if (!candidate) failure = @"ZIP se nepodařilo rozbalit nebo v něm nelze jednoznačně najít DYNA.EXE.";
+                } else if (![manager copyItemAtURL:folder toURL:staging error:&copyError]) {
                     failure = copyError.localizedDescription;
-                } else if (![self containsGameExecutable:staging]) {
-                    failure = @"Ve vybrané složce chybí DYNA.EXE. Otevřete složku, která soubor přímo obsahuje.";
-                } else {
+                }
+                if (!failure && ![self containsGameExecutable:candidate]) {
+                    failure = @"Chybí DYNA.EXE. Vyberte složku, která ho přímo obsahuje, nebo ZIP.";
+                }
+                if (!failure) {
                     BOOL installed;
                     if ([manager fileExistsAtPath:destination.path]) {
-                        installed = [manager replaceItemAtURL:destination withItemAtURL:staging
+                        installed = [manager replaceItemAtURL:destination withItemAtURL:candidate
                             backupItemName:nil options:0 resultingItemURL:nil error:&copyError];
                     } else {
-                        installed = [manager moveItemAtURL:staging toURL:destination error:&copyError];
+                        installed = [manager moveItemAtURL:candidate toURL:destination error:&copyError];
                     }
                     if (!installed) {
                         failure = copyError.localizedDescription;
@@ -806,6 +982,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_importing = NO;
             [self refreshHome];
+            if (!failure && !error) DynaResetBombCalibration();
             if (failure || error) {
                 [self showMessage:@"Import se nezdařil" body:failure ?: error.localizedDescription];
             }
@@ -865,7 +1042,9 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 {
     [self releaseKeys];
     _running = NO;
+    [self closeDOSKeyboard];
     _paused = NO;
+    UIApplication.sharedApplication.idleTimerDisabled = NO;
     _waitingForGameFrame = NO;
     _loading.hidden = YES;
     _home.hidden = NO;
@@ -873,6 +1052,10 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     self.screenView.hidden = YES;
     [self setToolbarExpanded:NO animated:NO];
     [self refreshHome];
+    if (_restartGame) {
+        _restartGame = NO;
+        [self play];
+    }
 }
 
 - (void)emulator:(DOSPadEmulator *)emulator saveScreenshot:(NSString *)path
@@ -896,7 +1079,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     }
     [_heldKeys addObject:code];
     if (![_controllerKeys containsObject:code])
-        [DOSPadEmulator.sharedInstance sendKey:scancode pressed:YES];
+        [self sendControlKey:scancode down:YES source:"touch"];
     return YES;
 }
 
@@ -905,7 +1088,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     NSNumber *code = @(scancode);
     if ([_heldKeys containsObject:code]) {
         if (![_controllerKeys containsObject:code])
-            [DOSPadEmulator.sharedInstance sendKey:scancode pressed:NO];
+            [self sendControlKey:scancode down:NO source:"touch"];
         [_heldKeys removeObject:code];
     }
 }
@@ -946,7 +1129,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     NSMutableSet<NSNumber *> *keys = [_heldKeys mutableCopy];
     [keys unionSet:_controllerKeys];
     for (NSNumber *code in keys) {
-        [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:NO];
+        [self sendControlKey:(SDL_scancode)code.intValue down:NO source:"cancel"];
     }
     [_heldKeys removeAllObjects];
     [_controllerKeys removeAllObjects];
@@ -1023,11 +1206,11 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     if (pad.buttonX.isPressed) [next addObject:@(SDL_SCANCODE_RETURN)];
     for (NSNumber *key in _controllerKeys) {
         if (![next containsObject:key] && ![_heldKeys containsObject:key])
-            [DOSPadEmulator.sharedInstance sendKey:key.intValue pressed:NO];
+            [self sendControlKey:(SDL_scancode)key.intValue down:NO source:"controller"];
     }
     for (NSNumber *key in next) {
         if (![_controllerKeys containsObject:key] && ![_heldKeys containsObject:key])
-            [DOSPadEmulator.sharedInstance sendKey:key.intValue pressed:YES];
+            [self sendControlKey:(SDL_scancode)key.intValue down:YES source:"controller"];
     }
     [_controllerKeys setSet:next];
 }
@@ -1053,6 +1236,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 - (void)updatePause
 {
     BOOL suspended = [self emulationSuspended];
+    UIApplication.sharedApplication.idleTimerDisabled = _running && !suspended;
     if (suspended) {
         [self releaseKeys];
         dospad_pause();
@@ -1144,6 +1328,8 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     _toolbar.bounds = CGRectMake(0, 0, MAX(0, barWidth), 44);
     _toolbar.center = CGPointMake(area.width / 2, 54);
     _handle.frame = CGRectMake((area.width - 48) / 2, 0, 48, 32);
+    CGFloat keyboardWidth = MIN(650, area.width - 12);
+    _dosKeyboard.frame = CGRectMake((area.width-keyboardWidth)/2, area.height-52, keyboardWidth, 44);
     _layoutEditor.frame = safe;
     for (UIButton *handle in _editHandles) {
         handle.frame = [self controlFrame:handle.tag inSize:area];

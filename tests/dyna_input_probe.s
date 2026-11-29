@@ -35,6 +35,16 @@ _start:
     mov ax, 0x0909
     mov cx, 32000
     rep stosw
+    # A 6 × 8 synthetic bomb silhouette inside the tile at x=64, y=180.
+    mov di, 58949
+    mov ax, 0x0c0c
+    mov dx, 8
+draw_test_bomb:
+    mov cx, 3
+    rep stosw
+    add di, 314
+    dec dx
+    jne draw_test_bomb
 render:
     hlt
     cmp byte ptr [quit], 0
@@ -123,12 +133,18 @@ space:
     jmp acknowledge
 alt:
     cmp al, 0xb8
+    je alt_release
+    cmp al, 0x9d
     jne alt_make
+alt_release:
     mov byte ptr cs:[alt_color], 9
     jmp acknowledge
 alt_make:
     cmp al, 0x38
+    je detonation
+    cmp al, 0x1d
     jne acknowledge
+detonation:
     mov byte ptr cs:[alt_color], 11
     cmp byte ptr cs:[right_color], 10
     jne acknowledge

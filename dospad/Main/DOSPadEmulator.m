@@ -26,6 +26,7 @@
 #include <stdatomic.h>
 #include <pthread.h>
 #include "../../dosbox/src/ios/dyna_ios.h"
+#include "../../dosbox/src/ios/dyna_bombs.h"
 
 extern int SDL_PrivateJoystickButton(SDL_Joystick * joystick, Uint8 button, Uint8 state);
 extern int SDL_PrivateJoystickAxis(SDL_Joystick * joystick, Uint8 axis, Sint16 value);
@@ -126,6 +127,7 @@ static DOSPadEmulator* _sharedInstance;
         waitingForGameGraphics = NO;
         showedGameGraphics = NO;
         atomic_store(&commandLineReady, false);
+        dyna_bomb_clear_frame();
         dyna_ios_session_start();
         SDL_main(3, argv);
         atomic_store(&commandLineReady, false);
@@ -455,6 +457,7 @@ void dospad_should_pause()
         return;
     }
 
+    dyna_bomb_capture();
     dyna_ios_pause_state(-1, 1);
     pthread_mutex_lock(&pauseMutex);
     while (atomic_load(&dospad_paused)) {
