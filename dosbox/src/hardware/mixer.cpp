@@ -152,9 +152,13 @@ void MixerChannel::Enable(bool _yesno) {
 	enabled=_yesno;
 	if (enabled) {
 		freq_counter = 0;
+#ifndef IPHONEOS
 		SDL_LockAudio();
+#endif
 		if (done<mixer.done) done=mixer.done;
+#ifndef IPHONEOS
 		SDL_UnlockAudio();
+#endif
 	}
 }
 
@@ -447,14 +451,20 @@ void MixerChannel::AddSamples_s32_nonnative(Bitu len,const Bit32s * data) {
 void MixerChannel::FillUp(void) {
 	if (!enabled) return;
 
+#ifndef IPHONEOS
 	SDL_LockAudio();
+#endif
 	if (done < mixer.done) {
+#ifndef IPHONEOS
 		SDL_UnlockAudio();
+#endif
 		return;
 	}
 	float index = PIC_TickIndex();
 	Mix((Bitu)(index * mixer.needed));
+#ifndef IPHONEOS
 	SDL_UnlockAudio();
+#endif
 }
 
 extern bool ticksLocked;
@@ -503,13 +513,23 @@ static void MIXER_MixData(Bitu needed) {
 	mixer.done = needed;
 }
 
+#ifdef IPHONEOS
+static void drainNativeMixer();
+#endif
+
 static void MIXER_Mix(void) {
+#ifndef IPHONEOS
 	SDL_LockAudio();
+#endif
 	MIXER_MixData(mixer.needed);
 	mixer.tick_counter += mixer.tick_add;
 	mixer.needed+=(mixer.tick_counter >> TICK_SHIFT);
 	mixer.tick_counter &= TICK_MASK;
+#ifdef IPHONEOS
+	drainNativeMixer();
+#else
 	SDL_UnlockAudio();
+#endif
 }
 
 static void MIXER_Mix_NoSound(void) {
@@ -540,6 +560,105 @@ static std::atomic<int> dospadVolume(100);
 extern "C" void dospad_set_volume(int percent)
 {
     dospadVolume.store(percent < 0 ? 0 : (percent > 100 ? 100 : percent), std::memory_order_relaxed);
+}
+#endif
+
+#ifdef IPHONEOS
+// Only the DOS thread touches emulated mixer state. The realtime callback consumes PCM.
+#include "../ios/dyna_io.h"
+#include "../ios/dyna_ios.h"
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
+static dyna::PCM<8192> outputPCM;
+static std::vector<Bit16s> pcmBlock;
+static SDL_AudioSpec nativeSpec;
+static std::atomic<bool> nativeAudioOpen{false}, nativeRoute{true}, reopenAudio{false};
+static std::atomic<bool> nativePaused{false}, stoppingAudio{false}, discardNativePCM{false};
+static std::atomic<uint64_t> lastNativeCallback{0};
+static std::atomic<unsigned> pcmDrops{0}, recoveryCount{0};
+static std::thread audioWorker;
+static std::mutex audioWorkerMutex;
+static std::condition_variable audioWorkerChanged;
+
+static uint64_t nativeMilliseconds()
+{
+	using namespace std::chrono;
+	return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+extern "C" void dyna_ios_audio_route(int available)
+{
+	nativeRoute.store(available != 0);
+	if (available) reopenAudio.store(true);
+	audioWorkerChanged.notify_one();
+}
+
+extern "C" void dyna_ios_audio_paused(int paused)
+{
+	if (nativePaused.exchange(paused != 0) != (paused != 0)) {
+		discardNativePCM.store(true);
+		audioWorkerChanged.notify_one();
+	}
+}
+
+static void SDLCALL readNativePCM(void*, Uint8 *stream, int len)
+{
+	auto *samples = reinterpret_cast<Bit16s *>(stream);
+	const unsigned count = len / sizeof(Bit16s);
+	if (discardNativePCM.exchange(false)) outputPCM.discard();
+	if (!nativeRoute.load() || nativePaused.load()) {
+		std::fill(samples, samples + count, 0);
+		return;
+	}
+	const unsigned got = outputPCM.pop(samples, count);
+	lastNativeCallback.store(nativeMilliseconds(), std::memory_order_relaxed);
+	dyna_ios_audio_callback(got < count);
+}
+
+static bool openNativeAudio()
+{
+	// Require the guest mixer format. SDL/CoreAudio does any host-side conversion.
+	return SDL_OpenAudio(&nativeSpec, nullptr) == 0;
+}
+
+static void runNativeAudio()
+{
+	using namespace std::chrono;
+	uint64_t nextRetry = 0;
+	bool wasPaused = false;
+	while (!stoppingAudio.load()) {
+		const auto now = nativeMilliseconds();
+		const bool paused = nativePaused.load();
+		const bool outputAvailable = nativeRoute.load();
+		if (nativeAudioOpen.load() && paused != wasPaused) {
+			SDL_PauseAudio(paused ? 1 : 0);
+			lastNativeCallback.store(now, std::memory_order_relaxed);
+		}
+		wasPaused = paused;
+		if (outputAvailable && !paused && now >= nextRetry) {
+			const bool opened = nativeAudioOpen.load();
+			if (reopenAudio.exchange(false) || !opened ||
+			    now - lastNativeCallback.load(std::memory_order_relaxed) >= 2000) {
+				nativeAudioOpen.store(false);
+				if (opened) SDL_CloseAudio();
+				outputPCM.discard();
+				const bool success = openNativeAudio();
+				lastNativeCallback.store(nativeMilliseconds(), std::memory_order_relaxed);
+				nextRetry = now + 3000;
+				++recoveryCount;
+				dyna_ios_audio_metrics(pcmDrops.load(), recoveryCount.load());
+				nativeAudioOpen.store(success);
+				if (success) SDL_PauseAudio(0);
+			}
+		}
+
+		std::unique_lock<std::mutex> lock(audioWorkerMutex);
+		if (!stoppingAudio.load()) audioWorkerChanged.wait_for(lock, seconds(1));
+	}
+	if (nativeAudioOpen.exchange(false)) SDL_CloseAudio();
 }
 #endif
 
@@ -663,7 +782,34 @@ static void SDLCALL MIXER_CallBack(void * /*userdata*/, Uint8 *stream, int len) 
 
 #undef INDEX_SHIFT_LOCAL
 
+#ifdef IPHONEOS
+static void drainNativeMixer()
+{
+	if (mixer.done >= mixer.blocksize + mixer.min_needed) {
+		MIXER_CallBack(nullptr, reinterpret_cast<Uint8 *>(pcmBlock.data()),
+		              static_cast<int>(pcmBlock.size() * sizeof(Bit16s)));
+		if (nativeAudioOpen.load() && nativeRoute.load() && !nativePaused.load() &&
+		    !outputPCM.push(pcmBlock.data(), static_cast<unsigned>(pcmBlock.size()))) {
+			++pcmDrops;
+			dyna_ios_audio_metrics(pcmDrops, recoveryCount);
+		}
+	}
+}
+#endif
+
 static void MIXER_Stop(Section* /*sec*/) {
+#ifdef IPHONEOS
+	TIMER_DelTickHandler(MIXER_Mix);
+	TIMER_DelTickHandler(MIXER_Mix_NoSound);
+	{
+		const std::lock_guard<std::mutex> lock(audioWorkerMutex);
+		stoppingAudio.store(true);
+	}
+	audioWorkerChanged.notify_one();
+	if (audioWorker.joinable()) audioWorker.join();
+	outputPCM.reset();
+	pcmBlock.clear();
+#endif
 }
 
 class MIXER : public Program {
@@ -770,7 +916,9 @@ void MIXER_Init(Section* sec) {
 
 	/* Start the Mixer using SDL Sound at 22 khz */
 	SDL_AudioSpec spec;
+#ifndef IPHONEOS
 	SDL_AudioSpec obtained;
+#endif
 
 	spec.freq=mixer.freq;
 	spec.format=AUDIO_S16SYS;
@@ -780,6 +928,23 @@ void MIXER_Init(Section* sec) {
 	spec.samples=(Uint16)mixer.blocksize;
 
 	mixer.tick_counter=0;
+#ifdef IPHONEOS
+	outputPCM.reset();
+	pcmDrops = recoveryCount = 0;
+	reopenAudio.store(false);
+	pcmBlock.resize(spec.samples * spec.channels);
+	nativeSpec = spec;
+	nativeSpec.callback = readNativePCM;
+	stoppingAudio.store(false);
+	discardNativePCM.store(false);
+	lastNativeCallback.store(0, std::memory_order_relaxed);
+	if (mixer.nosound) {
+		TIMER_AddTickHandler(MIXER_Mix_NoSound);
+	} else {
+		TIMER_AddTickHandler(MIXER_Mix);
+		audioWorker = std::thread(runNativeAudio);
+	}
+#else
 	if (mixer.nosound) {
 		LOG_MSG("MIXER: No Sound Mode Selected.");
 		mixer.tick_add=calc_tickadd(mixer.freq);
@@ -798,6 +963,7 @@ void MIXER_Init(Section* sec) {
 		TIMER_AddTickHandler(MIXER_Mix);
 		SDL_PauseAudio(0);
 	}
+#endif
 	//1000 = 8 *125
 	mixer.tick_counter = (mixer.freq%125)?TICK_NEXT:0;
 

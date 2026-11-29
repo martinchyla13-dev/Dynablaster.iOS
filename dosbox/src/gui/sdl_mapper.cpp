@@ -2418,6 +2418,26 @@ void MAPPER_RunInternal() {
 	GFX_ResetScreen();
 }
 
+#ifdef IPHONEOS
+void MAPPER_ShutDownIOS()
+{
+	for (auto *button : buttons) delete button;
+	for (auto *event : events) {
+		for (auto *bind : event->bindlist) delete bind;
+		delete event;
+	}
+	for (auto *group : bindgroups) delete group;
+	buttons.clear();
+	events.clear();
+	bindgroups.clear();
+	handlergroup.clear();
+	holdlist.clear();
+	caps_lock_event = nullptr;
+	num_lock_event = nullptr;
+	mapper = {};
+}
+#endif
+
 void MAPPER_Init(void) {
 	InitializeJoysticks();
 	CreateLayout();

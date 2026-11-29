@@ -204,6 +204,10 @@ SDL_QuitSubSystem(Uint32 flags)
 #endif
 #if !SDL_VIDEO_DISABLED
     if ((flags & SDL_initialized & SDL_INIT_VIDEO)) {
+#ifdef IPHONEOS
+        extern void SDL_CompatVideoQuitIOS(void);
+        SDL_CompatVideoQuitIOS();
+#endif
         SDL_VideoQuit();
         SDL_initialized &= ~SDL_INIT_VIDEO;
     }

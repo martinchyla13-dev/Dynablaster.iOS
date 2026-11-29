@@ -697,6 +697,13 @@ close_audio_device(SDL_AudioDevice * device)
     if (device->thread != NULL) {
         SDL_WaitThread(device->thread, NULL);
     }
+#ifdef IPHONEOS
+    /* CoreAudio can still be in its callback and using the mixer lock. */
+    if (device->opened) {
+        current_audio.impl.CloseDevice(device);
+        device->opened = 0;
+    }
+#endif
     if (device->mixer_lock != NULL) {
         SDL_DestroyMutex(device->mixer_lock);
     }

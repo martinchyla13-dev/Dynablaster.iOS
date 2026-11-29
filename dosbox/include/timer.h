@@ -31,6 +31,10 @@ typedef void (*TIMER_TickHandler)(void);
 /* Register a function that gets called everytime if 1 or more ticks pass */
 void TIMER_AddTickHandler(TIMER_TickHandler handler);
 void TIMER_DelTickHandler(TIMER_TickHandler handler);
+#if defined(IPHONEOS) || defined(DYNA_IOS_CORE_TEST)
+unsigned TIMER_CountTickHandlers();
+void TIMER_ClearTickHandlers();
+#endif
 
 /* This will add 1 milliscond to all timers */
 void TIMER_AddTick(void);

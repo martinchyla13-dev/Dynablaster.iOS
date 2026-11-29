@@ -53,6 +53,10 @@ static Bit8u exe_block[]={
 
 static std::vector<PROGRAMS_Main*> internal_progs;
 
+#ifdef IPHONEOS
+void PROGRAMS_ClearIOS() { internal_progs.clear(); }
+#endif
+
 void PROGRAMS_MakeFile(char const * const name,PROGRAMS_Main * main) {
 	Bit8u * comdata=(Bit8u *)malloc(32); //MEM LEAK
 	memcpy(comdata,&exe_block,sizeof(exe_block));

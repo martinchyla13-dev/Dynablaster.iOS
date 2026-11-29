@@ -74,11 +74,11 @@
 #define MAX_HISTORY_ITEMS 20
 
 void dospad_set_volume(int percent);
+void dospad_release_game_keys(void);
 void dospad_pause();
 void dospad_resume();
 extern int SDL_SendKeyboardKey(int index, Uint8 state, SDL_scancode scancode);
 extern int dospad_should_launch_game;
-extern int dospad_command_line_ready;
 extern char dospad_launch_config[256];
 extern char dospad_launch_section[256];
 

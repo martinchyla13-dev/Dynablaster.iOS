@@ -24,6 +24,9 @@
 #include "mem.h"
 #include "mixer.h"
 #include "timer.h"
+#ifdef IPHONEOS
+#include "setup.h"
+#endif
 
 #define KEYBUFSIZE 32
 #define KEYDELAY 0.300f			//Considering 20-30 khz serial clock and 11 bits/char
@@ -380,7 +383,27 @@ static void KEYBOARD_TickHandler(void) {
 	}
 }
 
-void KEYBOARD_Init(Section* /*sec*/) {
+#if defined(IPHONEOS) || defined(DYNA_IOS_CORE_TEST)
+bool KEYBOARD_HasInputRoom()
+{
+	return keyb.used <= KEYBUFSIZE - 8;
+}
+#endif
+
+#ifdef IPHONEOS
+static void KEYBOARD_ShutDown(Section *)
+{
+	TIMER_DelTickHandler(KEYBOARD_TickHandler);
+	KEYBOARD_ClrBuffer();
+}
+#endif
+
+void KEYBOARD_Init(Section* sec) {
+#ifdef IPHONEOS
+	sec->AddDestroyFunction(KEYBOARD_ShutDown);
+#else
+	(void)sec;
+#endif
 	IO_RegisterWriteHandler(0x60,write_p60,IO_MB);
 	IO_RegisterReadHandler(0x60,read_p60,IO_MB);
 	IO_RegisterWriteHandler(0x61,write_p61,IO_MB);
