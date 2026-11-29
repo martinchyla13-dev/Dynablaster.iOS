@@ -8,6 +8,10 @@ extern "C" {
 #endif
 
 int dyna_ios_game_key(int scancode, int pressed);
+void dyna_ios_action_key(int scancode, unsigned duration, int pressed, const char *source);
+size_t dyna_ios_copy_diagnostics(char *buffer, size_t capacity);
+void dyna_ios_request_stop(void);
+void dyna_ios_trace_port(unsigned code);
 void dyna_ios_legacy_key(int scancode, int pressed);
 void dyna_ios_release_game_keys(void);
 void dyna_ios_session_start(void);

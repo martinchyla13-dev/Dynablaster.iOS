@@ -23,7 +23,7 @@ int main(int argc, char **argv)
     unsigned altAt = 0;
     bool rightHeld = false;
     unsigned live = 0;
-    for (unsigned t = 1; t <= 600; ++t) {
+    for (unsigned t = 1; t <= 1000; ++t) {
         input.service(t, [&]{ return t >= 15; }, [&](Key key, bool down) {
             if (key == alt && down) altAt = t;
             if (key == right) rightHeld = down;
@@ -32,7 +32,7 @@ int main(int argc, char **argv)
     }
     assert(altAt == 15 && rightHeld && live == 1 && input.depth() == 0);
     input.releaseAll();
-    input.service(601, []{return true;}, [&](Key, bool down){ assert(!down); --live; });
+    input.service(1001, []{return true;}, [&](Key, bool down){ assert(!down); --live; });
     assert(live == 0);
     TickHandler *ticks = nullptr;
     for (int i = 0; i < 6; ++i) {
@@ -75,7 +75,7 @@ int main(int argc, char **argv)
                 input.submit(key, false);
             }
         }
-        unsigned current = iterations * 3 + 602;
+        unsigned current = iterations * 3 + 1002;
         input.service(current, []{return true;}, [](Key, bool){});
         assert(input.depth() <= 2 * Input::actionLimit);
         ++iterations;

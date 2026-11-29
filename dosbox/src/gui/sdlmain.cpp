@@ -64,6 +64,8 @@ extern "C" {
 #include "../ios/dyna_ios.h"
 #include <chrono>
 #include <mutex>
+#include <deque>
+#include <cstdarg>
 #include <os/log.h>
 void VFILE_ClearIOS();
 void PROGRAMS_ClearIOS();
@@ -75,6 +77,21 @@ namespace {
 std::mutex inputMutex;
 dyna::Input gameInput;
 bool inputActive;
+std::atomic<bool> stopRequested{false};
+std::mutex traceMutex;
+std::deque<std::string> trace;
+
+void traceEvent(const char *format, ...)
+{
+	char message[640];
+	va_list arguments;
+	va_start(arguments, format);
+	vsnprintf(message, sizeof(message), format, arguments);
+	va_end(arguments);
+	const std::lock_guard<std::mutex> lock(traceMutex);
+	if (trace.size() == 1024) trace.pop_front();
+	trace.emplace_back(message);
+}
 using Clock = std::chrono::steady_clock;
 std::atomic<uint64_t> lastDOS{0}, lastFrame{0}, lastUI{0}, lastAudio{0};
 std::atomic<unsigned> timerCount{0}, queues{0}, frameCount{0}, audioUnderruns{0};
@@ -99,10 +116,14 @@ void serviceGameInput()
 	lastDOS = ms();
 	const std::lock_guard<std::mutex> lock(inputMutex);
 	if (!inputActive) return;
-	const KBD_KEYS guestKeys[] = {KBD_left, KBD_right, KBD_up, KBD_down, KBD_space, KBD_leftalt};
+	const KBD_KEYS guestKeys[] = {KBD_left, KBD_right, KBD_up, KBD_down, KBD_space, KBD_leftalt, KBD_rightalt, KBD_leftctrl, KBD_enter};
 	static_assert(sizeof(guestKeys) / sizeof(guestKeys[0]) == dyna::keyCount, "guest key map");
 	gameInput.service(static_cast<uint32_t>(PIC_Ticks), KEYBOARD_HasInputRoom,
-		[&](dyna::Key key, bool down) { KEYBOARD_AddKey(guestKeys[key], down); });
+		[&](dyna::Key key, bool down) {
+			KEYBOARD_AddKeyWithRepeat(guestKeys[key], down, key < dyna::space);
+			traceEvent("DOS tick=%lu key=%d %s queue=%u", (unsigned long)PIC_Ticks,
+			           guestKeys[key], down ? "down" : "up", gameInput.depth());
+		});
 	publishInput();
 }
 }
@@ -115,18 +136,26 @@ extern "C" void dyna_ios_legacy_key(int scancode, int pressed)
 		SDL_SendKeyboardKey(0, pressed ? SDL_PRESSED : SDL_RELEASED, static_cast<SDL_scancode>(scancode));
 }
 
+static dyna::Key dynaKey(int scancode)
+{
+	switch (scancode) {
+	case SDL_SCANCODE_LEFT: return dyna::left;
+	case SDL_SCANCODE_RIGHT: return dyna::right;
+	case SDL_SCANCODE_UP: return dyna::up;
+	case SDL_SCANCODE_DOWN: return dyna::down;
+	case SDL_SCANCODE_SPACE: return dyna::space;
+	case SDL_SCANCODE_LALT: return dyna::alt;
+	case SDL_SCANCODE_RALT: return dyna::rightAlt;
+	case SDL_SCANCODE_LCTRL: return dyna::control;
+	case SDL_SCANCODE_RETURN: return dyna::enter;
+	default: return dyna::keyCount;
+	}
+}
+
 extern "C" int dyna_ios_game_key(int scancode, int pressed)
 {
-	dyna::Key key;
-	switch (scancode) {
-	case SDL_SCANCODE_LEFT: key = dyna::left; break;
-	case SDL_SCANCODE_RIGHT: key = dyna::right; break;
-	case SDL_SCANCODE_UP: key = dyna::up; break;
-	case SDL_SCANCODE_DOWN: key = dyna::down; break;
-	case SDL_SCANCODE_SPACE: key = dyna::space; break;
-	case SDL_SCANCODE_LALT: key = dyna::alt; break;
-	default: return 0;
-	}
+	const auto key = dynaKey(scancode);
+	if (key == dyna::keyCount) return 0;
 	const std::lock_guard<std::mutex> lock(inputMutex);
 	if (inputActive) {
 		gameInput.submit(key, pressed != 0);
@@ -134,6 +163,27 @@ extern "C" int dyna_ios_game_key(int scancode, int pressed)
 	}
 	return 1;
 }
+
+extern "C" void dyna_ios_action_key(int scancode, unsigned duration, int pressed, const char *source)
+{
+	const auto key = dynaKey(scancode);
+	if (key < dyna::space || key == dyna::keyCount) return;
+	const std::lock_guard<std::mutex> lock(inputMutex);
+	if (inputActive && pressed) gameInput.pulse(key, duration);
+	publishInput();
+	traceEvent("UI ms=%llu source=%s scancode=%d %s pulse=%ums accepted=%d queue=%u drops=%llu",
+		static_cast<unsigned long long>(ms()), source, scancode, pressed ? "down" : "up",
+		duration, inputActive ? 1 : 0, queues.load(), static_cast<unsigned long long>(dropped.load()));
+}
+
+extern "C" void dyna_ios_trace_port(unsigned code)
+{
+	const auto make = code & 0x7f;
+	if (code == 0xe0 || make == 0x38 || make == 0x1d || make == 0x39 || make == 0x1c)
+		traceEvent("DOS tick=%lu read 60h=%02X", (unsigned long)PIC_Ticks, code);
+}
+
+extern "C" void dyna_ios_request_stop() { stopRequested = true; }
 
 extern "C" void dyna_ios_release_game_keys()
 {
@@ -145,6 +195,7 @@ extern "C" void dyna_ios_release_game_keys()
 extern "C" void dyna_ios_session_start()
 {
 	++session;
+	stopRequested = false;
 	state = 1;
 	lastDOS = ms();
 	lastFrame = 0;
@@ -182,12 +233,29 @@ extern "C" void dyna_ios_log_health()
 	const auto age = [now](uint64_t then) -> long long {
 		return then && then <= now ? static_cast<long long>(now - then) : -1;
 	};
-	os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "DynaHealth session=%u state=%d pause=%d waiting=%d DOS=%lldms VGA=%lldms UI=%lldms audio=%lldms frames=%u queue=%u sent=%llu dropped=%llu timers=%u underruns=%u pcmDrops=%u audioRestarts=%u",
+	char health[640];
+	snprintf(health, sizeof(health), "DynaHealth session=%u state=%d pause=%d waiting=%d DOS=%lldms VGA=%lldms UI=%lldms audio=%lldms frames=%u queue=%u sent=%llu dropped=%llu timers=%u underruns=%u pcmDrops=%u audioRestarts=%u",
 		session.load(), state.load(), pauseRequested.load(), pauseWaiting.load(),
 		age(lastDOS), age(lastFrame), age(lastUI), age(lastAudio), frameCount.load(), queues.load(),
 		static_cast<unsigned long long>(sent.load()), static_cast<unsigned long long>(dropped.load()),
 		timerCount.load(), audioUnderruns.load(), audioDrops.load(), audioRecoveries.load());
+	os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "%{public}s", health);
+	traceEvent("%s", health);
 }
+extern "C" size_t dyna_ios_copy_diagnostics(char *buffer, size_t capacity)
+{
+	dyna_ios_log_health();
+	const std::lock_guard<std::mutex> lock(traceMutex);
+	size_t used = 0;
+	for (const auto &entry : trace) {
+		if (used + entry.size() + 1 >= capacity) break;
+		memcpy(buffer + used, entry.data(), entry.size());
+		used += entry.size();
+		buffer[used++] = '\n';
+	}
+	return used;
+}
+
 #endif
 
 #define MAPPERFILE "mapper-" VERSION ".map"
@@ -462,6 +530,9 @@ struct SDL_Block {
 };
 
 static SDL_Block sdl;
+#ifdef IPHONEOS
+#include "../ios/dyna_bomb_video.inc"
+#endif
 
 #if C_OPENGL
 static char const shader_src_default[] =
@@ -2237,6 +2308,7 @@ void GFX_Events() {
 
 #ifdef IPHONEOS
 	dospad_should_pause();
+	if (stopRequested.load()) throw 1;
 	serviceGameInput();
 #endif
 

@@ -54,4 +54,6 @@ void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed);
 bool KEYBOARD_HasInputRoom();
 #endif
 
+void KEYBOARD_AddKeyWithRepeat(KBD_KEYS keytype, bool pressed, bool repeat);
+
 #endif

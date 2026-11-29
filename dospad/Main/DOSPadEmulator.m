@@ -26,6 +26,7 @@
 #include <stdatomic.h>
 #include <pthread.h>
 #include "../../dosbox/src/ios/dyna_ios.h"
+#include "../../dosbox/src/ios/dyna_bombs.h"
 
 extern int SDL_PrivateJoystickButton(SDL_Joystick * joystick, Uint8 button, Uint8 state);
 extern int SDL_PrivateJoystickAxis(SDL_Joystick * joystick, Uint8 axis, Sint16 value);
@@ -455,6 +456,7 @@ void dospad_should_pause()
         return;
     }
 
+    dyna_bomb_capture();
     dyna_ios_pause_state(-1, 1);
     pthread_mutex_lock(&pauseMutex);
     while (atomic_load(&dospad_paused)) {

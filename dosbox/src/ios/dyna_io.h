@@ -7,35 +7,39 @@
 #include <cstdint>
 
 namespace dyna {
-enum Key { left, right, up, down, space, alt, keyCount };
+enum Key { left, right, up, down, space, alt, rightAlt, control, enter, keyCount };
 
-// Owned by the DOS thread and guarded by the frontend mutex when producers update it.
+// DOS owns the emitted state. The frontend mutex serializes producers and the DOS poll.
 class Input {
+public:
+    static constexpr unsigned actionLimit = 8;
+    uint64_t dropped = 0, sent = 0;
+private:
     struct State {
         bool desired = false, emitted = false, cooling = false;
-        unsigned pending = 0;
+        unsigned head = 0, pending = 0;
         uint32_t deadline = 0;
+        std::array<unsigned, actionLimit> durations{};
     };
     std::array<State, keyCount> keys{};
 public:
-    static constexpr unsigned actionLimit = 8;
-    uint64_t dropped = 0;
-    uint64_t sent = 0;
+    void pulse(Key key, unsigned duration) {
+        if (key < space || key >= keyCount) return;
+        auto &slot = keys[key];
+        if (slot.pending == actionLimit) { ++dropped; return; }
+        slot.durations[(slot.head + slot.pending++) % actionLimit] =
+            std::max(50u, std::min(duration, 500u));
+    }
 
     void submit(Key key, bool down) {
-        auto &slot = keys[key];
-        if (slot.desired == down) return;
-        slot.desired = down;
-        if (down && key >= space) {
-            if (slot.pending < actionLimit) ++slot.pending;
-            else ++dropped;
-        }
+        if (key < space) keys[key].desired = down;
+        else if (down) pulse(key, key == space ? 100 : (key == enter ? 50 : 200));
     }
 
     void releaseAll() {
         for (auto &key : keys) {
             key.desired = false;
-            key.pending = 0;
+            key.head = key.pending = 0;
             key.cooling = false;
             key.deadline = 0;
         }
@@ -43,20 +47,17 @@ public:
 
     unsigned depth() const {
         unsigned count = 0;
-        for (unsigned i = 0; i < keyCount; ++i) {
-            const auto &key = keys[i];
-            count += key.pending + (i < space && key.desired != key.emitted);
-        }
+        for (unsigned i = 0; i < keyCount; ++i)
+            count += keys[i].pending + (i < space && keys[i].desired != keys[i].emitted);
         return count;
     }
 
     template <typename Ready, typename Emit>
     void service(uint32_t now, Ready ready, Emit emit) {
-        const Key order[] = {alt, left, right, up, down, space};
-        // Release directions before making the new one. Each scan code may use two bytes.
+        const Key order[] = {control, alt, rightAlt, left, right, up, down, space, enter};
         for (Key key : order) {
             auto &slot = keys[key];
-            if (!slot.emitted || slot.desired || (key >= space && int32_t(now - slot.deadline) < 0))
+            if (!slot.emitted || slot.desired || (key >= space && slot.deadline && int32_t(now - slot.deadline) < 0))
                 continue;
             if (!ready()) return;
             emit(key, false);
@@ -79,7 +80,8 @@ public:
             slot.cooling = false;
             if (key >= space) {
                 --slot.pending;
-                slot.deadline = now + (key == alt ? 100 : 45);
+                slot.deadline = now + slot.durations[slot.head];
+                slot.head = (slot.head + 1) % actionLimit;
             }
         }
     }

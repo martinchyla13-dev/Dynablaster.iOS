@@ -41,6 +41,11 @@ static Uint32 SDL_VideoFlags = 0;
 static char *wm_title = NULL;
 static SDL_Surface *SDL_VideoIcon;
 static int SDL_enabled_UNICODE = 0;
+#ifdef IPHONEOS
+extern const Uint32 *dyna_bomb_composite(SDL_Surface *surface);
+static SDL_Texture *SDL_BombTexture;
+static SDL_bool SDL_BombFramePresented;
+#endif
 
 char *
 SDL_AudioDriverName(char *namebuf, int maxlen)
@@ -459,6 +464,13 @@ SDL_ResizeVideoMode(int width, int height, int bpp, Uint32 flags)
     }
 
     /* Destroy the screen texture and recreate it */
+#ifdef IPHONEOS
+    if (SDL_BombTexture) {
+        SDL_DestroyTexture(SDL_BombTexture);
+        SDL_BombTexture = NULL;
+        SDL_BombFramePresented = SDL_FALSE;
+    }
+#endif
     SDL_QueryTexture(SDL_VideoTexture, &format, &access, &w, &h);
     SDL_DestroyTexture(SDL_VideoTexture);
     SDL_VideoTexture = SDL_CreateTexture(format, access, width, height);
@@ -519,6 +531,8 @@ void SDL_CompatVideoQuitIOS(void)
         SDL_VideoWindow = NULL;
     }
     SDL_VideoTexture = NULL;
+    SDL_BombTexture = NULL;
+    SDL_BombFramePresented = SDL_FALSE;
     SDL_VideoFlags = 0;
     SDL_free(wm_title);
     wm_title = NULL;
@@ -583,6 +597,10 @@ SDL_SetVideoMode(int width, int height, int bpp, Uint32 flags)
         SDL_GetWindowPosition(SDL_VideoWindow, &window_x, &window_y);
         SDL_DestroyWindow(SDL_VideoWindow);
     }
+#ifdef IPHONEOS
+    SDL_BombTexture = NULL;
+    SDL_BombFramePresented = SDL_FALSE;
+#endif
 
     /* Set up the event filter */
     if (!SDL_GetEventFilter(NULL, NULL)) {
@@ -914,6 +932,27 @@ SDL_UpdateRects(SDL_Surface * screen, int numrects, SDL_Rect * rects)
                 SDL_UpdateTexture(SDL_VideoTexture, rect, pixels, pitch);
             }
         }
+#ifdef IPHONEOS
+        const Uint32 *custom = dyna_bomb_composite(screen);
+        SDL_Rect full = {0, 0, screen->w, screen->h};
+        if (custom) {
+            if (!SDL_BombTexture)
+                SDL_BombTexture = SDL_CreateTexture(SDL_PIXELFORMAT_ABGR8888,
+                    SDL_TEXTUREACCESS_STREAMING, screen->w, screen->h);
+            if (SDL_BombTexture && SDL_UpdateTexture(SDL_BombTexture, &full, custom, screen->w * 4) == 0) {
+                SDL_RenderCopy(SDL_BombTexture, &full, &full);
+                SDL_RenderPresent();
+                SDL_BombFramePresented = SDL_TRUE;
+                return;
+            }
+        }
+        if (SDL_BombFramePresented) {
+            SDL_RenderCopy(SDL_VideoTexture, &full, &full);
+            SDL_RenderPresent();
+            SDL_BombFramePresented = SDL_FALSE;
+            return;
+        }
+#endif
         if (SDL_VideoRendererInfo.flags & SDL_RENDERER_PRESENTCOPY) {
             for (i = 0; i < numrects; ++i) {
                 SDL_RenderCopy(SDL_VideoTexture, &rects[i], &rects[i]);

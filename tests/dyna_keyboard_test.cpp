@@ -27,7 +27,7 @@ int main()
     unsigned deadline = 0, altMake = 0, altBreak = 0, spaceAfterAlt = 0;
     bool moving = false, overlap = false;
     const KBD_KEYS map[] = {KBD_left, KBD_right, KBD_up, KBD_down, KBD_space, KBD_leftalt};
-    for (unsigned ms = 1; ms <= 900; ++ms) {
+    for (unsigned ms = 1; ms <= 1300; ++ms) {
         if (KEYBOARD_HasInputRoom() && !deadline) deadline = ms;
         input.service(ms, KEYBOARD_HasInputRoom,
             [&](Key key, bool down) { KEYBOARD_AddKey(map[key], down); });
@@ -44,7 +44,7 @@ int main()
                 overlap |= moving && !altBreak;
             }
         }
-        if (ms == 700) input.releaseAll();
+        if (ms == 1200) input.releaseAll();
     }
     assert(deadline == 9);
     assert(altMake == 33 && altBreak > altMake);
