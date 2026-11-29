@@ -28,3 +28,16 @@ Při lokálním sestavení otevřete `dospad.xcodeproj`, zvolte schéma **iDOS**
 Zdrojový kód projektu vychází z DOSPadu/iDOS a DOSBoxu. Informace o GPLv2 jsou v [LICENSE](LICENSE), původní oznámení v [Resources/COPYRIGHT.TXT](Resources/COPYRIGHT.TXT) a licence SDL v [SDL/COPYING](SDL/COPYING).
 
 Původní obrázky a zvuky uživatelského rozhraní iDOS v repozitáři jsou chráněné autorským právem a určené pro osobní použití. K jejich redistribuci je potřeba písemné povolení. Sestavená aplikace používá ovládací prvky UIKit. Herní soubory Dyna Blaster dodává uživatel ze své oprávněné kopie.
+
+## Diagnostika a regresní testy iOS 3.7
+
+V aplikaci Console na Macu lze při připojeném iPhonu filtrovat zprávy podle `DynaHealth`. Hodnoty `DOS`, `VGA`, `UI` a `audio` vyjadřují stáří poslední události v milisekundách. Hodnota `-1` znamená, že signál zatím nepřišel. Ve statické scéně může být poslední změna VGA starší. `state` má hodnotu 1 při startu, 2 za běhu a 3 po ukončení. `pause` označuje požadavek na pauzu a `waiting` potvrzení emulačním vláknem. Záznam uvádí také délku fronty, počet předaných a zahozených akcí, časovače, výpadky PCM a obnovy výstupu.
+
+Automatické testy při sestavení IPA používají skutečný kód klávesnice a časovačů DOSBoxu s hostitelskou simulací čtení portu 0x60. Produkční plánovač vstupů a PCM kruhový buffer lze zkoušet delším během.
+
+```sh
+c++ -std=c++14 -O2 -pthread tests/dyna_io_test.cpp -o /tmp/dyna_io_test
+/tmp/dyna_io_test 1808
+```
+
+Workflow **iOS Simulator DOS smoke** sestavuje samostatný testovací program z `tests/dyna_input_probe.s`. Sonda v režimu VGA zaznamenává skutečné kódy kláves a po Esc ukončí DOS relaci. Sestavený IPA pro AltStore sondu ani ovladač automatických testů simulátoru neobsahuje.
