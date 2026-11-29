@@ -31,6 +31,28 @@ _start:
     mov ax, 0x0909
     mov cx, 32000
     rep stosw
+    # Two known bomb states and a similar, distinct object on a blue 16px grid.
+    mov di, 1316
+    mov al, 12
+    call tile_patch
+    mov di, 1348
+    mov al, 14
+    call tile_patch
+    mov di, 1380
+    mov al, 12
+    call tile_patch
+    mov byte ptr es:[1380], 15
+    jmp render
+tile_patch:
+    mov ah, al
+    mov bx, 8
+tile_row:
+    mov cx, 4
+    rep stosw
+    add di, 312
+    dec bx
+    jnz tile_row
+    ret
 render:
     hlt
     mov di, 6400

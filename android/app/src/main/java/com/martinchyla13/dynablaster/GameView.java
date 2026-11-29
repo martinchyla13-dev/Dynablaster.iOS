@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Rect;
 import android.util.SparseIntArray;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -25,7 +26,11 @@ final class GameView extends View {
     private final SparseIntArray actions = new SparseIntArray();
     private final int[] size = new int[2];
     private int[] pixels = new int[720 * 480];
-    private Bitmap bitmap, bombPhoto;
+    private Bitmap bitmap, bombPhoto, fieldPhoto;
+    private BombSprites bombSprites;
+    private final Rect[] bombMatches = new Rect[32];
+    private int bombMatchCount;
+    private final RectF fieldDestination = new RectF();
     private final Paint bombImage = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private int generation = -1;
     private int stickPointer = -1, direction, editorPointer = -1, editingControl = -1;
@@ -37,6 +42,7 @@ final class GameView extends View {
         this.activity = activity;
         this.prefs = prefs;
         for (int i = 0; i < bounds.length; i++) bounds[i] = new RectF();
+        for (int i = 0; i < bombMatches.length; i++) bombMatches[i] = new Rect();
         setContentDescription("Obraz hry a dotykové ovládání");
     }
 
@@ -49,6 +55,7 @@ final class GameView extends View {
 
     void clearFrame() {
         bitmap = null;
+        bombMatchCount = 0;
         generation = -1;
         invalidate();
     }
@@ -95,19 +102,55 @@ final class GameView extends View {
                     bitmap = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
                     bitmap.setHasAlpha(false);
                 }
+                bombMatchCount = fieldPhoto == null ? 0
+                    : bombSprites.replace(pixels, size[0], size[1], bombMatches);
                 bitmap.setPixels(pixels, 0, size[0], 0, 0, size[0], size[1]);
                 generation = next;
                 activity.frameAvailable();
             }
             if (!activity.isSuspended()) postInvalidateOnAnimation();
         }
-        if (bitmap != null) canvas.drawBitmap(bitmap, null, game, video);
+        if (bitmap != null) {
+            canvas.drawBitmap(bitmap, null, game, video);
+            drawFieldBombs(canvas);
+        }
         if (editing || (activity.sessionActive() && controlsVisible)) drawControls(canvas);
     }
 
     void setBombPhoto(Bitmap photo) {
         bombPhoto = photo;
         invalidate();
+    }
+
+    void setFieldBombPhoto(Bitmap photo, BombSprites samples) {
+        fieldPhoto = photo;
+        bombSprites = samples;
+        bombMatchCount = 0;
+        generation = -1;
+        invalidate();
+    }
+
+    Bitmap captureRawFrame() {
+        if (bitmap == null || bitmap.getWidth() > 640 || bitmap.getHeight() > 480) return null;
+        int width = bitmap.getWidth(), height = bitmap.getHeight();
+        int[] dimensions = new int[2], raw = new int[width * height];
+        if (NativeDos.frame(-1, dimensions, raw) < 0 ||
+            dimensions[0] != width || dimensions[1] != height) return null;
+        return Bitmap.createBitmap(raw, width, height, Bitmap.Config.ARGB_8888);
+    }
+
+    private void drawFieldBombs(Canvas canvas) {
+        if (fieldPhoto == null || bombMatchCount == 0) return;
+        float sx = game.width() / bitmap.getWidth(), sy = game.height() / bitmap.getHeight();
+        bombImage.setAlpha(255);
+        for (int i = 0; i < bombMatchCount; i++) {
+            Rect tile = bombMatches[i];
+            float x = game.left + tile.exactCenterX() * sx;
+            float y = game.top + tile.exactCenterY() * sy;
+            float r = .46f * Math.min(tile.width() * sx, tile.height() * sy);
+            fieldDestination.set(x - r, y - r, x + r, y + r);
+            canvas.drawBitmap(fieldPhoto, null, fieldDestination, bombImage);
+        }
     }
 
     private void drawControls(Canvas canvas) {

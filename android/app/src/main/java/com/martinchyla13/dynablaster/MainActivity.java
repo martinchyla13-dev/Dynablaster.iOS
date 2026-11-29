@@ -45,6 +45,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private LinearLayout home, toolbar, dosKeyboard;
     private GameView gameView;
     private BombPhoto bombPhotoStore;
+    private BombSprites bombSprites;
     private Bitmap bombPhoto;
     private TextView status;
     private Button handle, pause, done;
@@ -70,6 +71,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         gameView = new GameView(this, preferences);
         safe.addView(gameView, fill());
         bombPhotoStore = new BombPhoto(this);
+        bombSprites = new BombSprites(this);
         bombPhoto = bombPhotoStore.load();
         applyBombPhoto();
         buildHome();
@@ -270,6 +272,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     private void applyBombPhoto() {
         gameView.setBombPhoto(preferences.getBoolean("useBombPhoto", false) ? bombPhoto : null);
+        gameView.setFieldBombPhoto(preferences.getBoolean("useBombInGame", false)
+            && bombSprites.count() > 0 ? bombPhoto : null, bombSprites);
     }
 
     private void bombPhotoSettings() {
@@ -285,10 +289,16 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         }
         CheckBox inGame = new CheckBox(this);
         inGame.setText("Použít ve hře");
-        inGame.setEnabled(false);
+        inGame.setEnabled(bombPhoto != null && bombSprites.count() > 0);
+        inGame.setChecked(inGame.isEnabled() && preferences.getBoolean("useBombInGame", false));
+        inGame.setOnCheckedChangeListener((view, enabled) -> {
+            preferences.edit().putBoolean("useBombInGame", enabled).apply();
+            applyBombPhoto();
+        });
         panel.addView(inGame);
         TextView reason = new TextView(this);
-        reason.setText("DOSBox předává hotový obraz. Položenou bombu v něm nelze spolehlivě odlišit od ostatní grafiky.");
+        reason.setText("Uložené stavy bomby: " + bombSprites.count() +
+            ". Pro novou fázi blikání nebo jiný podklad přidej vzorek přímo z rozehrané hry.");
         panel.addView(reason);
         CheckBox buttonPhoto = new CheckBox(this);
         buttonPhoto.setText("Použít jako tlačítko");
@@ -313,14 +323,65 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 message("V zařízení chybí výběr fotografií.");
             }
         }));
+        if (running && hasFrame && bombPhoto != null && bombSprites.canAdd()) {
+            panel.addView(button("Naučit stav bomby", () -> {
+                Bitmap frame = gameView.captureRawFrame();
+                if (frame == null) {
+                    message("Herní snímek není právě k dispozici.");
+                    return;
+                }
+                dialog.dismiss();
+                root.post(() -> teachBombTile(frame));
+            }));
+        }
+        if (bombSprites.count() > 0) panel.addView(button("Smazat vzorky bomby", () -> {
+            bombSprites.clear();
+            preferences.edit().remove("useBombInGame").apply();
+            applyBombPhoto();
+            dialog.dismiss();
+        }));
         if (bombPhoto != null) panel.addView(button("Obnovit původní vzhled", () -> {
             bombPhotoStore.remove();
             bombPhoto = null;
-            preferences.edit().remove("useBombPhoto").apply();
+            bombSprites.clear();
+            preferences.edit().remove("useBombPhoto").remove("useBombInGame").apply();
             applyBombPhoto();
             dialog.dismiss();
         }));
         showDialog(dialog);
+    }
+
+    private void teachBombTile(Bitmap frame) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        TextView tip = new TextView(this);
+        tip.setText("Tahem označ celé políčko s bombou. Pak klepni na stejně vypadající prázdné políčko.");
+        panel.addView(tip);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Naučit stav bomby")
+            .setView(panel).setNegativeButton("Zrušit", null).setPositiveButton("Uložit", null).create();
+        BombTileSelection[] holder = new BombTileSelection[1];
+        BombTileSelection selection = new BombTileSelection(this, frame, () -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(
+                !holder[0].bomb.isEmpty() && !holder[0].empty.isEmpty());
+        });
+        holder[0] = selection;
+        panel.addView(selection, new LinearLayout.LayoutParams(-1, Math.max(dp(88), safe.getHeight() - dp(155))));
+        showDialog(dialog);
+        Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        save.setEnabled(false);
+        save.setOnClickListener(view -> {
+            try {
+                bombSprites.add(frame, selection.bomb, selection.empty);
+                preferences.edit().putBoolean("useBombInGame", true).apply();
+                applyBombPhoto();
+                dialog.dismiss();
+                setExpanded(false);
+            } catch (IllegalArgumentException error) {
+                message(error.getMessage() + " Tahem vyber políčko znovu.");
+            } catch (java.io.IOException error) {
+                message("Vzorek se nepodařilo uložit.");
+            }
+        });
     }
 
     private void importBombPhoto(Uri uri) {
@@ -382,7 +443,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     private void writeDiagnostics(Uri destination) {
-        String header = "Dyna Blaster / sestavení 5\n" +
+        String header = "Dyna Blaster / sestavení 6\n" +
             android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL +
             " / Android " + android.os.Build.VERSION.RELEASE + "\n" +
             "Odpálit: " + DOS_LABELS[preferences.getInt("detonateKey", DEFAULT_DETONATE_KEY)] +
@@ -410,6 +471,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                     importing = false;
                     if (isDestroyed()) return;
                     game = imported;
+                    bombSprites.clear();
+                    preferences.edit().remove("useBombInGame").apply();
+                    applyBombPhoto();
                     startSession();
                 });
             } catch (Exception exception) {

@@ -69,6 +69,7 @@ public final class DosSmoke extends Instrumentation {
             report("virtualDosKeyboardGuestPort60");
             verifyBombPhoto();
             report("bombPhotoTransparentCropAndPersistence");
+            report("bombPhotoFieldVariantsAndPersistence");
             result.putString("stream", "\nDyna Blaster Android smoke test: PASS\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
@@ -200,7 +201,7 @@ public final class DosSmoke extends Instrumentation {
         runOnMainSync(() -> click(activity.getWindow().getDecorView(), "×"));
     }
 
-    private void verifyBombPhoto() {
+    private void verifyBombPhoto() throws Exception {
         BombPhoto store = new BombPhoto(getTargetContext());
         runOnMainSync(() -> activity.onActivityResult(4, Activity.RESULT_OK,
             new Intent().setData(Uri.parse(FIXTURE + "/bomb-fixture.png"))));
@@ -213,11 +214,39 @@ public final class DosSmoke extends Instrumentation {
         await("Náhled po uložení", () -> clickActiveWindow("Hotovo"));
         await("Návrat do hry se vzhledem bomby", () -> onUi(activity::canTouch));
         assertBombPhotoDrawn();
+        android.graphics.Bitmap[] raw = new android.graphics.Bitmap[1];
+        await("Snímek pro vzorek bomby", () -> onUi(() -> {
+            raw[0] = findGame(activity.getWindow().getDecorView()).captureRawFrame();
+            return raw[0] != null && raw[0].getPixel(39, 7) == 0xffff5555;
+        }));
+        BombSprites samples = new BombSprites(getTargetContext());
+        samples.add(raw[0], new android.graphics.Rect(32, 0, 48, 16),
+            new android.graphics.Rect(16, 0, 32, 16));
+        samples.add(raw[0], new android.graphics.Rect(64, 0, 80, 16),
+            new android.graphics.Rect(16, 0, 32, 16));
+        activity.getSharedPreferences("ovladani", 0).edit().putBoolean("useBombInGame", true).commit();
+        runOnMainSync(() -> findGame(activity.getWindow().getDecorView()).setFieldBombPhoto(saved, samples));
+        assertFieldPhotoDrawn();
         runOnMainSync(activity::finish);
         await("Ukončení aktivity po uložení vzhledu", () -> onUi(activity::isDestroyed));
         startActivity();
         await("Hra přijímá dotyk po obnovení vzhledu", () -> onUi(activity::canTouch));
         assertBombPhotoDrawn();
+        assertFieldPhotoDrawn();
+    }
+
+    private void assertFieldPhotoDrawn() {
+        await("Fotografie na dvou kalibrovaných stavech bomby", () -> onUi(() -> {
+            GameView view = findGame(activity.getWindow().getDecorView());
+            var screenshot = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+            view.draw(new android.graphics.Canvas(screenshot));
+            int y = view.getHeight() * 8 / 200;
+            int first = screenshot.getPixel(view.getWidth() * 40 / 320, y);
+            int second = screenshot.getPixel(view.getWidth() * 72 / 320, y);
+            int similar = screenshot.getPixel(view.getWidth() * 104 / 320, y);
+            return first == 0xffcc2288 && second == 0xffcc2288 && similar == 0xffff5555;
+        }));
     }
 
     private void assertBombPhotoDrawn() {
