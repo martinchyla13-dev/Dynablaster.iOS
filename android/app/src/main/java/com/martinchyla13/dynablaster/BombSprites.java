@@ -22,6 +22,7 @@ final class BombSprites {
         final int width, height, frameWidth, frameHeight, gridX, gridY;
         final int[] bomb, empty;
         final int anchor;
+        final Rect sprite;
 
         Sample(int width, int height, int frameWidth, int frameHeight, int gridX, int gridY,
                 int[] bomb, int[] empty) {
@@ -34,16 +35,22 @@ final class BombSprites {
             this.bomb = bomb;
             this.empty = empty;
             int changed = 0, first = -1;
+            int left = width, top = height, right = 0, bottom = 0;
             for (int i = 0; i < bomb.length; i++) {
                 if (bomb[i] == empty[i]) continue;
                 int x = i % width, y = i / width;
                 if (x == 0 || x == width - 1 || y == 0 || y == height - 1)
                     throw new IllegalArgumentException("Okraje políček musí být stejné.");
                 if (first < 0) first = i;
+                left = Math.min(left, x);
+                top = Math.min(top, y);
+                right = Math.max(right, x + 1);
+                bottom = Math.max(bottom, y + 1);
                 changed++;
             }
             if (changed < 8) throw new IllegalArgumentException("Ve vzorku není dost odlišných pixelů.");
             anchor = first;
+            sprite = new Rect(left, top, right, bottom);
         }
     }
 
@@ -147,7 +154,8 @@ final class BombSprites {
                     for (int row = 0; row < sample.height; row++)
                         System.arraycopy(sample.empty, row * sample.width, pixels,
                             offset + row * width, sample.width);
-                    matched[count++].set(x, y, x + sample.width, y + sample.height);
+                    matched[count++].set(x + sample.sprite.left, y + sample.sprite.top,
+                        x + sample.sprite.right, y + sample.sprite.bottom);
                     if (count == matched.length) return count;
                 }
             }
