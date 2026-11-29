@@ -362,7 +362,7 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(pause)(JNIEnv *, jclass, jboolean pau
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_DYNA(key)(JNIEnv *, jclass, jint code, jboolean down) {
-    if (code > 0 && code < static_cast<int>(std::size(keyMap))) enqueue(keyMap[code], down, code == 6 ? 100 : 45);
+    if (code > 0 && code < static_cast<int>(std::size(keyMap))) enqueue(keyMap[code], down, code == 6 ? 200 : code == 5 ? 100 : 45);
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_DYNA(character)(JNIEnv *, jclass, jchar c) {

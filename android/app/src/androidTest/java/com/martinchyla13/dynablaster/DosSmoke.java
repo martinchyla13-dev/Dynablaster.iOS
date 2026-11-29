@@ -133,14 +133,18 @@ public final class DosSmoke extends Instrumentation {
         touch(MotionEvent.ACTION_DOWN, points[0], points[1]);
         touch(MotionEvent.ACTION_MOVE, points[2], points[3]);
         await("Pohyb vpravo i za hranicí páčky", () -> color(.15f) == 0x55ff55);
+        String beforeBomb = NativeDos.inputTrace();
         touch(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
               points[2], points[3], points[4], points[5]);
+        assertPortPulse(beforeBomb, "39", "B9", 100);
         await("Pohyb a bomba současně", () ->
             color(.15f) == 0x55ff55 && color(.35f) == 0xff5555 && color(.55f) == 0xffff55);
         SystemClock.sleep(700);
         require(color(.55f) == 0xffff55, "Držení tlačítka vytvořilo další stisk mezerníku.");
+        String beforeDetonate = NativeDos.inputTrace();
         touch(MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
               points[2], points[3], points[4], points[5], points[6], points[7]);
+        assertPortPulse(beforeDetonate, "38", "B8", 200);
         await("Alt 0x38 při držené šipce a tlačítku Bomba", () -> color(.85f) == ALT_COUNTS[1]);
         await("Alt 0xb8 po pulzu", () -> color(.65f) == 0x5555ff);
         SystemClock.sleep(650);
@@ -191,7 +195,7 @@ public final class DosSmoke extends Instrumentation {
         for (String[] key : keys) {
             String before = NativeDos.inputTrace();
             runOnMainSync(() -> click(activity.getWindow().getDecorView(), key[0]));
-            assertPortPulse(before, key[1], key[2], 100);
+            assertPortPulse(before, key[1], key[2], 200);
         }
         runOnMainSync(() -> click(activity.getWindow().getDecorView(), "×"));
     }

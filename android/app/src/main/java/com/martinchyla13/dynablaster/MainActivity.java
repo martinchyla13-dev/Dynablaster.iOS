@@ -38,6 +38,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private static final int[] DOS_KEYS = {6, 9, 5, 7, 10};
     private static final String[] PULSE_LABELS = {"100 ms", "200 ms", "500 ms"};
     private static final int[] PULSES = {100, 200, 500};
+    private static final int DEFAULT_DETONATE_PULSE = 1;
     private SharedPreferences preferences;
     private FrameLayout root, safe;
     private LinearLayout home, toolbar, dosKeyboard;
@@ -579,12 +580,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         activeDirection = next;
     }
 
-    private int detonateMs() { return PULSES[preferences.getInt("detonatePulse", 0)]; }
+    private int detonateMs() { return PULSES[preferences.getInt("detonatePulse", DEFAULT_DETONATE_PULSE)]; }
 
-    private Button diagnosticChoice(String title, String preference, String[] labels) {
-        Button choice = button(title + ": " + labels[preferences.getInt(preference, 0)], () -> {});
+    private Button diagnosticChoice(String title, String preference, String[] labels, int fallback) {
+        Button choice = button(title + ": " + labels[preferences.getInt(preference, fallback)], () -> {});
         choice.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle(title)
-            .setSingleChoiceItems(labels, preferences.getInt(preference, 0), (list, position) -> {
+            .setSingleChoiceItems(labels, preferences.getInt(preference, fallback), (list, position) -> {
                 preferences.edit().putInt(preference, position).apply();
                 choice.setText(title + ": " + labels[position]);
                 list.dismiss();
@@ -645,8 +646,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 gameView.invalidate();
             }).setNegativeButton("Zavřít", null).show());
         choices.addView(mode);
-        choices.addView(diagnosticChoice("Klávesa tlačítka Odpálit", "detonateKey", DOS_LABELS));
-        choices.addView(diagnosticChoice("Délka stisku Odpálit", "detonatePulse", PULSE_LABELS));
+        choices.addView(diagnosticChoice("Klávesa tlačítka Odpálit", "detonateKey", DOS_LABELS, 0));
+        choices.addView(diagnosticChoice("Délka stisku Odpálit", "detonatePulse", PULSE_LABELS, DEFAULT_DETONATE_PULSE));
         if (running) {
             choices.addView(button("Zobrazit DOS klávesnici", () -> {
                 dialog.dismiss();
