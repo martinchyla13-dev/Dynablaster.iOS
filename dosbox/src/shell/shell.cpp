@@ -315,8 +315,9 @@ void DOS_Shell::RunInternal(void) {
 #ifdef IPHONEOS
 extern "C" void dospad_add_history(const char*);
 extern "C" void dospad_command_done();
-extern int dospad_command_line_ready;
+extern "C" void dospad_mark_command_ready();
 extern "C" size_t dospad_get_next_command(char *cmdbuf, size_t n);
+extern "C" int dospad_game_returned();
 
 #endif
 
@@ -356,7 +357,9 @@ void DOS_Shell::Run(void) {
         LOG_MSG("DOS_Shell::StartUp iDOS Automount: %s", input_line);
         if (strstr(input_line, "REM END AUTOMOUNT") == input_line)
             break;
+        const bool game = strcasecmp(input_line, "DYNA.EXE") == 0;
         ParseLine(input_line);
+        if (game && dospad_game_returned()) return;
     }
 #endif
 
@@ -378,12 +381,14 @@ void DOS_Shell::Run(void) {
 #ifdef IPHONEOS
             while (dospad_get_next_command(input_line, sizeof(input_line))) {
                 LOG_MSG("DOS_Shell::StartUp DospadCommand: %s", input_line);
+                const bool game = strcasecmp(input_line, "DYNA.EXE") == 0;
                 ParseLine(input_line);
+                if (game && dospad_game_returned()) return;
             }
 
             // Signal dospad UI component that dosbox shell is
             // ready to take command line inputs
-            dospad_command_line_ready=1;
+            dospad_mark_command_ready();
 #endif
 			InputCommand(input_line);
 			ParseLine(input_line);
@@ -536,8 +541,19 @@ public:
 
 static AUTOEXEC* test;
 
+#ifdef IPHONEOS
+static void AUTOEXEC_ShutDown(Section *)
+{
+	delete test;
+	test = nullptr;
+}
+#endif
+
 void AUTOEXEC_Init(Section * sec) {
 	test = new AUTOEXEC(sec);
+#ifdef IPHONEOS
+	sec->AddDestroyFunction(AUTOEXEC_ShutDown);
+#endif
 }
 
 static Bitu INT2E_Handler(void) {
@@ -812,7 +828,19 @@ void SHELL_Init() {
 
 
 	SHELL_ProgramStart_First_shell(&first_shell);
+#ifdef IPHONEOS
+	try {
+		first_shell->Run();
+	} catch (...) {
+		while (first_shell->bf) delete first_shell->bf;
+		delete first_shell;
+		first_shell = nullptr;
+		throw;
+	}
+	while (first_shell->bf) delete first_shell->bf;
+#else
 	first_shell->Run();
+#endif
 	delete first_shell;
 	first_shell = 0;//Make clear that it shouldn't be used anymore
 }

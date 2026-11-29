@@ -19,8 +19,14 @@
 #import "DPAppDelegate.h"
 #import "DPEmulatorViewController.h"
 #import <AVFoundation/AVFoundation.h>
+#include "../../dosbox/src/ios/dyna_ios.h"
 
-@implementation DPAppDelegate
+@implementation DPAppDelegate {
+    dispatch_source_t _healthTimer;
+    NSTimer *_uiHeartbeat;
+    BOOL _audioInterrupted;
+    BOOL _inForeground;
+}
 
 @synthesize cycles, frameskip, maxPercent;
 
@@ -44,19 +50,88 @@
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options
 {
-    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:nil];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    AVAudioSession *audio = AVAudioSession.sharedInstance;
+    [audio setCategory:AVAudioSessionCategoryPlayback error:nil];
+    [center addObserver:self selector:@selector(audioInterrupted:) name:AVAudioSessionInterruptionNotification object:audio];
+    [center addObserver:self selector:@selector(audioRouteChanged:) name:AVAudioSessionRouteChangeNotification object:audio];
+    [center addObserver:self selector:@selector(audioServicesReset:) name:AVAudioSessionMediaServicesWereResetNotification object:audio];
     [super applicationDidFinishLaunching:application];
     return YES;
 }
 
 - (void)applicationWillResignActive:(UIApplication *)application
 {
+    _inForeground = NO;
+    [_uiHeartbeat invalidate];
+    _uiHeartbeat = nil;
+    if (_healthTimer) {
+        dispatch_source_cancel(_healthTimer);
+        _healthTimer = nil;
+    }
+    dyna_ios_audio_route(0);
     [self.emulatorController setApplicationActive:NO];
 }
 
 - (void)applicationDidBecomeActive:(UIApplication *)application
 {
+    _inForeground = YES;
+    _audioInterrupted = NO;
+    [self activateAudioRoute];
     [self.emulatorController setApplicationActive:YES];
+    dyna_ios_ui_heartbeat();
+    if (!_uiHeartbeat) {
+        _uiHeartbeat = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+            dyna_ios_ui_heartbeat();
+        }];
+        [NSRunLoop.mainRunLoop addTimer:_uiHeartbeat forMode:NSRunLoopCommonModes];
+    }
+    if (!_healthTimer) {
+        _healthTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                              dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        dispatch_source_set_timer(_healthTimer, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
+                                  10 * NSEC_PER_SEC, NSEC_PER_SEC);
+        dispatch_source_set_event_handler(_healthTimer, ^{ dyna_ios_log_health(); });
+        dispatch_resume(_healthTimer);
+    }
+}
+
+- (void)activateAudioRoute
+{
+    if (!_inForeground || _audioInterrupted) return;
+    NSError *error = nil;
+    BOOL active = [AVAudioSession.sharedInstance setActive:YES error:&error];
+    dyna_ios_audio_route(active);
+    if (!active) NSLog(@"DynaHealth AVAudioSession activation: %@", error.localizedDescription);
+}
+
+- (void)audioInterrupted:(NSNotification *)notification
+{
+    NSUInteger type = [notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_audioInterrupted = type == AVAudioSessionInterruptionTypeBegan;
+        if (self->_audioInterrupted) dyna_ios_audio_route(0);
+        else [self activateAudioRoute];
+    });
+}
+
+- (void)audioRouteChanged:(NSNotification *)notification
+{
+    NSUInteger reason = [notification.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+    if (reason == AVAudioSessionRouteChangeReasonNewDeviceAvailable ||
+        reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable ||
+        reason == AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self activateAudioRoute]; });
+    }
+}
+
+- (void)audioServicesReset:(NSNotification *)notification
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_audioInterrupted = NO;
+        [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
+        [self activateAudioRoute];
+    });
 }
 
 @end

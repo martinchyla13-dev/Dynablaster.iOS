@@ -951,6 +951,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     [_heldKeys removeAllObjects];
     [_controllerKeys removeAllObjects];
     _controllerDirection = DynaNeutral;
+    dospad_release_game_keys();
 }
 
 - (void)observeControllers

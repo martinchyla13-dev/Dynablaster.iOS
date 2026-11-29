@@ -38,6 +38,19 @@ struct VFILE_Block {
 
 static VFILE_Block * first_file;
 
+#ifdef IPHONEOS
+void VFILE_ClearIOS()
+{
+	while (first_file) {
+		auto *file = first_file;
+		first_file = file->next;
+		// AUTOEXEC uses the shell's static buffer; generated command files own heap data.
+		if (strcmp(file->name, "AUTOEXEC.BAT") != 0) free(file->data);
+		delete file;
+	}
+}
+#endif
+
 void VFILE_Register(const char * name,Bit8u * data,Bit32u size) {
 	VFILE_Block * new_file = new VFILE_Block;
 	new_file->name = name;

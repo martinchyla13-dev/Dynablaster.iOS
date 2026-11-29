@@ -25,6 +25,7 @@
 #include <stdbool.h>
 #include <stdatomic.h>
 #include <pthread.h>
+#include "../../dosbox/src/ios/dyna_ios.h"
 
 extern int SDL_PrivateJoystickButton(SDL_Joystick * joystick, Uint8 button, Uint8 state);
 extern int SDL_PrivateJoystickAxis(SDL_Joystick * joystick, Uint8 axis, Sint16 value);
@@ -39,8 +40,9 @@ static pthread_mutex_t pauseMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pauseCondition = PTHREAD_COND_INITIALIZER;
 // Read and written on the DOSBox thread while the guest is running.
 static BOOL waitingForGameGraphics;
+static BOOL showedGameGraphics;
 int dospad_should_launch_game=0;
-int dospad_command_line_ready=0;
+static atomic_bool commandLineReady;
 
 extern int SDL_main(int argc, char *argv[]);
 static DOSPadEmulator* _sharedInstance;
@@ -122,7 +124,11 @@ static DOSPadEmulator* _sharedInstance;
         char *config = strdup(self.dospadConfigFile.fileSystemRepresentation);
         char *argv[] = {program, option, config, NULL};
         waitingForGameGraphics = NO;
+        showedGameGraphics = NO;
+        atomic_store(&commandLineReady, false);
+        dyna_ios_session_start();
         SDL_main(3, argv);
+        atomic_store(&commandLineReady, false);
         free(config);
 
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -152,8 +158,10 @@ static DOSPadEmulator* _sharedInstance;
 
 - (BOOL)sendCommand:(NSString *)cmd
 {
-	if (dospad_command_line_ready) {
-        [self.commandList addObject:cmd];
+    if (atomic_load(&commandLineReady)) {
+        @synchronized (self.commandList) {
+            [self.commandList addObject:cmd];
+        }
         // This is a hack to get dosbox shell to quit its readline
         // and we have a chance to inject the commands
 		[self sendKey:SDL_SCANCODE_RETURN];
@@ -187,26 +195,27 @@ static DOSPadEmulator* _sharedInstance;
 	
 	if (mod & KMOD_SHIFT) {
 		/* If character uses shift, press shift down */
-		SDL_SendKeyboardKey( 0, SDL_PRESSED, SDL_SCANCODE_LSHIFT);
+		dyna_ios_legacy_key(SDL_SCANCODE_LSHIFT, 1);
 	}
 	/* send a keydown and keyup even for the character */
 	[self sendKey:code];
 	if (mod & KMOD_SHIFT) {
 		/* If character uses shift, press shift back up */
-		SDL_SendKeyboardKey( 0, SDL_RELEASED, SDL_SCANCODE_LSHIFT);
+		dyna_ios_legacy_key(SDL_SCANCODE_LSHIFT, 0);
 	}
 }
 
 - (void)sendKey:(int)scancode pressed:(BOOL)pressed
 {
-	SDL_SendKeyboardKey( 0, pressed?SDL_PRESSED:SDL_RELEASED, scancode);
+	if (!dyna_ios_game_key(scancode, pressed))
+		dyna_ios_legacy_key(scancode, pressed);
 }
 
 - (void)sendKey:(int)scancode
 {
-	SDL_SendKeyboardKey( 0, SDL_PRESSED, scancode);
+	dyna_ios_legacy_key(scancode, 1);
     [NSThread sleepForTimeInterval:0.05]; // Very very important	
-	SDL_SendKeyboardKey( 0, SDL_RELEASED, scancode);
+	dyna_ios_legacy_key(scancode, 0);
 }
 
 - (BOOL)ensureJoystick:(NSInteger)index
@@ -273,16 +282,30 @@ static DOSPadEmulator* _sharedInstance;
 // It returns the length of the command.
 // If it returns zero, it means there is no more commands to run.
 
+void dospad_mark_command_ready(void)
+{
+    atomic_store(&commandLineReady, true);
+}
+
 size_t dospad_get_next_command(char *buf, size_t n) {
-    if (_sharedInstance.commandList.count == 0)
-        return 0;
-    NSString *cmd = _sharedInstance.commandList.firstObject;
-    [_sharedInstance.commandList removeObjectAtIndex:0];
+    NSMutableArray<NSString *> *commands = _sharedInstance.commandList;
+    NSString *cmd;
+    @synchronized (commands) {
+        cmd = commands.firstObject;
+        if (!cmd) return 0;
+        [commands removeObjectAtIndex:0];
+    }
     if ([cmd isEqualToString:@"DYNA.EXE"]) {
         waitingForGameGraphics = YES;
     }
     strlcpy(buf, cmd.UTF8String, n);
     return strlen(buf);
+}
+
+int dospad_game_returned(void)
+{
+    waitingForGameGraphics = NO;
+    return showedGameGraphics;
 }
 
 void dospad_did_draw_graphics(void)
@@ -291,6 +314,7 @@ void dospad_did_draw_graphics(void)
         return;
     }
     waitingForGameGraphics = NO;
+    showedGameGraphics = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         [_sharedInstance.delegate emulatorDidDrawGameFrame];
     });
@@ -306,8 +330,16 @@ const char *dospad_config_name()
     return [_sharedInstance dospadConfigFile].lastPathComponent.UTF8String;
 }
 
+void dospad_release_game_keys(void)
+{
+    dyna_ios_release_game_keys();
+}
+
 void dospad_pause()
 {
+    dyna_ios_pause_state(1, -1);
+    dyna_ios_audio_paused(1);
+    dyna_ios_release_game_keys();
     pthread_mutex_lock(&pauseMutex);
     atomic_store(&dospad_paused, true);
     pthread_mutex_unlock(&pauseMutex);
@@ -319,6 +351,8 @@ void dospad_resume()
     atomic_store(&dospad_paused, false);
     pthread_cond_signal(&pauseCondition);
     pthread_mutex_unlock(&pauseMutex);
+    dyna_ios_pause_state(0, -1);
+    dyna_ios_audio_paused(0);
 }
 
 void dospad_command_done()
@@ -421,18 +455,13 @@ void dospad_should_pause()
         return;
     }
 
-    BOOL audioWasPlaying = SDL_GetAudioStatus() == SDL_AUDIO_PLAYING;
-    if (audioWasPlaying) {
-        SDL_PauseAudio(1);
-    }
+    dyna_ios_pause_state(-1, 1);
     pthread_mutex_lock(&pauseMutex);
     while (atomic_load(&dospad_paused)) {
         pthread_cond_wait(&pauseCondition, &pauseMutex);
     }
     pthread_mutex_unlock(&pauseMutex);
-    if (audioWasPlaying) {
-        SDL_PauseAudio(0);
-    }
+    dyna_ios_pause_state(-1, 0);
 }
 
 int dospad_open(const char *args)

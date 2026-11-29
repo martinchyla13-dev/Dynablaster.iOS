@@ -508,12 +508,23 @@ bool PIC_RunQueue(void) {
 }
 
 /* The TIMER Part */
+#ifdef IPHONEOS
+#include "../ios/dyna_io.h"
+using TickerBlock = dyna::TickHandler;
+#else
 struct TickerBlock {
 	TIMER_TickHandler handler;
 	TickerBlock * next;
 };
 
+#endif
+
 static TickerBlock * firstticker=0;
+
+#ifdef IPHONEOS
+unsigned TIMER_CountTickHandlers() { return dyna::tickCount(firstticker); }
+void TIMER_ClearTickHandlers() { dyna::clearTicks(firstticker); }
+#endif
 
 
 void TIMER_DelTickHandler(TIMER_TickHandler handler) {

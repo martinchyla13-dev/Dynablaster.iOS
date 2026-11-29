@@ -59,6 +59,135 @@ extern "C" {
 #include "control.h"
 #include "render.h"
 
+#ifdef IPHONEOS
+#include "../ios/dyna_io.h"
+#include "../ios/dyna_ios.h"
+#include <chrono>
+#include <mutex>
+void VFILE_ClearIOS();
+void PROGRAMS_ClearIOS();
+#endif
+#include "timer.h"
+
+#ifdef IPHONEOS
+namespace {
+std::mutex inputMutex;
+dyna::Input gameInput;
+bool inputActive;
+using Clock = std::chrono::steady_clock;
+std::atomic<uint64_t> lastDOS{0}, lastFrame{0}, lastUI{0}, lastAudio{0};
+std::atomic<unsigned> timerCount{0}, queues{0}, frameCount{0}, audioUnderruns{0};
+std::atomic<unsigned> audioDrops{0}, audioRecoveries{0}, session{0};
+std::atomic<uint64_t> sent{0}, dropped{0};
+std::atomic<int> state{0}, pauseRequested{0}, pauseWaiting{0};
+
+uint64_t ms()
+{
+	return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+
+void publishInput()
+{
+	queues = gameInput.depth();
+	sent = gameInput.sent;
+	dropped = gameInput.dropped;
+}
+
+void serviceGameInput()
+{
+	lastDOS = ms();
+	const std::lock_guard<std::mutex> lock(inputMutex);
+	if (!inputActive) return;
+	const KBD_KEYS guestKeys[] = {KBD_left, KBD_right, KBD_up, KBD_down, KBD_space, KBD_leftalt};
+	static_assert(sizeof(guestKeys) / sizeof(guestKeys[0]) == dyna::keyCount, "guest key map");
+	gameInput.service(static_cast<uint32_t>(PIC_Ticks), KEYBOARD_HasInputRoom,
+		[&](dyna::Key key, bool down) { KEYBOARD_AddKey(guestKeys[key], down); });
+	publishInput();
+}
+}
+
+extern "C" int SDL_SendKeyboardKey(int index, Uint8 keyState, SDL_scancode scancode);
+extern "C" void dyna_ios_legacy_key(int scancode, int pressed)
+{
+	const std::lock_guard<std::mutex> lock(inputMutex);
+	if (inputActive)
+		SDL_SendKeyboardKey(0, pressed ? SDL_PRESSED : SDL_RELEASED, static_cast<SDL_scancode>(scancode));
+}
+
+extern "C" int dyna_ios_game_key(int scancode, int pressed)
+{
+	dyna::Key key;
+	switch (scancode) {
+	case SDL_SCANCODE_LEFT: key = dyna::left; break;
+	case SDL_SCANCODE_RIGHT: key = dyna::right; break;
+	case SDL_SCANCODE_UP: key = dyna::up; break;
+	case SDL_SCANCODE_DOWN: key = dyna::down; break;
+	case SDL_SCANCODE_SPACE: key = dyna::space; break;
+	case SDL_SCANCODE_LALT: key = dyna::alt; break;
+	default: return 0;
+	}
+	const std::lock_guard<std::mutex> lock(inputMutex);
+	if (inputActive) {
+		gameInput.submit(key, pressed != 0);
+		publishInput();
+	}
+	return 1;
+}
+
+extern "C" void dyna_ios_release_game_keys()
+{
+	const std::lock_guard<std::mutex> lock(inputMutex);
+	gameInput.releaseAll();
+	publishInput();
+}
+
+extern "C" void dyna_ios_session_start()
+{
+	++session;
+	state = 1;
+	lastDOS = ms();
+	lastFrame = 0;
+	lastAudio = 0;
+	frameCount = audioUnderruns = audioDrops = audioRecoveries = timerCount = 0;
+	const std::lock_guard<std::mutex> lock(inputMutex);
+	gameInput = dyna::Input{};
+	publishInput();
+}
+
+extern "C" void dyna_ios_ui_heartbeat() { lastUI = ms(); }
+extern "C" void dyna_ios_audio_callback(unsigned underrun)
+{
+	lastAudio = ms();
+	if (underrun) ++audioUnderruns;
+}
+
+extern "C" void dyna_ios_audio_metrics(unsigned blocks, unsigned recoveries)
+{
+	audioDrops = blocks;
+	audioRecoveries = recoveries;
+}
+
+extern "C" void dyna_ios_pause_state(int requested, int waiting)
+{
+	if (requested >= 0) pauseRequested = requested;
+	if (waiting >= 0) pauseWaiting = waiting;
+}
+
+extern "C" void dyna_ios_log_health()
+{
+	if (!session) return;
+	const auto now = ms();
+	const auto age = [now](uint64_t then) -> long long {
+		return then && then <= now ? static_cast<long long>(now - then) : -1;
+	};
+	LOG_MSG("DynaHealth session=%u state=%d pause=%d waiting=%d DOS=%lldms VGA=%lldms UI=%lldms audio=%lldms frames=%u queue=%u sent=%llu dropped=%llu timers=%u underruns=%u pcmDrops=%u audioRestarts=%u",
+		session.load(), state.load(), pauseRequested.load(), pauseWaiting.load(),
+		age(lastDOS), age(lastFrame), age(lastUI), age(lastAudio), frameCount.load(), queues.load(),
+		static_cast<unsigned long long>(sent.load()), static_cast<unsigned long long>(dropped.load()),
+		timerCount.load(), audioUnderruns.load(), audioDrops.load(), audioRecoveries.load());
+}
+#endif
+
 #define MAPPERFILE "mapper-" VERSION ".map"
 //#define DISABLE_JOYSTICK
 
@@ -1473,6 +1602,10 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
 		break;
 	}
 #ifdef IPHONEOS
+	if (actually_updating && changedLines) {
+		lastFrame = ms();
+		++frameCount;
+	}
 	if (actually_updating && changedLines && vga.mode != M_TEXT &&
 	    vga.mode != M_HERC_TEXT && vga.mode != M_TANDY_TEXT && vga.mode != M_ERROR) {
 		dospad_did_draw_graphics();
@@ -2102,6 +2235,7 @@ void GFX_Events() {
 
 #ifdef IPHONEOS
 	dospad_should_pause();
+	serviceGameInput();
 #endif
 
 	SDL_Event event;
@@ -2590,6 +2724,10 @@ int main(int argc, char* argv[]) {
 		Disable_OS_Scaling(); //Do this early on, maybe override it through some parameter.
 
 		CommandLine com_line(argc,argv);
+#ifdef IPHONEOS
+		vga = {};
+		render = {};
+#endif
 		Config myconf(&com_line);
 		control=&myconf;
 		/* Init the configuration system and add default values */
@@ -2801,6 +2939,15 @@ int main(int argc, char* argv[]) {
 		MAPPER_Init();
 		if (control->cmdline->FindExist("-startmapper")) MAPPER_RunInternal();
 		/* Start up main machine */
+#ifdef IPHONEOS
+		timerCount = TIMER_CountTickHandlers();
+		state = 2;
+		{
+			const std::lock_guard<std::mutex> lock(inputMutex);
+			inputActive = true;
+		}
+		dyna_ios_log_health();
+#endif
 		control->StartUp();
 		/* Shutdown everything */
 	} catch (char * error) {
@@ -2834,7 +2981,26 @@ int main(int argc, char* argv[]) {
 	SDL_WM_GrabInput(SDL_GRAB_OFF);
 	SDL_ShowCursor(SDL_ENABLE);
 
+#ifdef IPHONEOS
+	{
+		const std::lock_guard<std::mutex> lock(inputMutex);
+		inputActive = false;
+		gameInput.releaseAll();
+		publishInput();
+	}
+	MAPPER_ShutDownIOS();
+	PROGRAMS_ClearIOS();
+	VFILE_ClearIOS();
+	TIMER_ClearTickHandlers();
+	timerCount = TIMER_CountTickHandlers();
+	control = nullptr;
+	state = 3;
+	dyna_ios_log_health();
+#endif
 	SDL_Quit();//Let's hope sdl will quit as well when it catches an exception
+#ifdef IPHONEOS
+	sdl = {};
+#endif
 #ifdef OS2
         DosGetInfoBlocks(&tib, &pib);
         if (pib->pib_ultype == 3)

@@ -1323,7 +1323,25 @@ public:
 		dos.internal_output=false;
 	}
 	~DOS(){
+#ifdef IPHONEOS
+		for (auto &file : Files) {
+			if (!file) continue;
+			if (file->IsOpen()) {
+				file->refCtr = 1;
+				file->Close();
+			}
+			delete file;
+			file = nullptr;
+		}
+		for (auto &device : Devices) {
+			delete device;
+			device = nullptr;
+		}
+#endif
 		for (Bit16u i=0;i<DOS_DRIVES;i++) delete Drives[i];
+#ifdef IPHONEOS
+		for (auto &drive : Drives) drive = nullptr;
+#endif
 	}
 };
 

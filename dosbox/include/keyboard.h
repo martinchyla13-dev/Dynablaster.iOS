@@ -50,4 +50,8 @@ enum KBD_KEYS {
 void KEYBOARD_ClrBuffer(void);
 void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed);
 
+#ifdef IPHONEOS
+bool KEYBOARD_HasInputRoom();
+#endif
+
 #endif
