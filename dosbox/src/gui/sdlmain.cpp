@@ -25,6 +25,7 @@
 extern "C" {
     extern void SDL_init_keyboard();
     extern void dospad_should_pause();
+    extern void dospad_did_draw_graphics();
 }
 #endif
 
@@ -1471,6 +1472,12 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
 	default:
 		break;
 	}
+#ifdef IPHONEOS
+	if (actually_updating && changedLines && vga.mode != M_TEXT &&
+	    vga.mode != M_HERC_TEXT && vga.mode != M_TANDY_TEXT && vga.mode != M_ERROR) {
+		dospad_did_draw_graphics();
+	}
+#endif
 }
 
 

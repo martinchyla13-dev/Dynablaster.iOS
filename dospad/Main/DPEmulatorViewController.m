@@ -20,6 +20,130 @@
 
 static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 
+static NSString * const JoystickArrowsKey = @"DynaBlaster.UseArrows";
+static NSString * const JoystickSizeKey = @"DynaBlaster.JoystickSize";
+static NSString * const JoystickOpacityKey = @"DynaBlaster.JoystickOpacity";
+static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivity";
+
+@interface DynaJoystick : UIControl
+@property (nonatomic, readonly) SDL_scancode direction;
+@property (nonatomic) CGFloat deadZone;
+- (void)reset;
+@end
+
+@implementation DynaJoystick {
+    UIView *_knob;
+    CGPoint _offset;
+    SDL_scancode _direction;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
+        self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.46].CGColor;
+        self.layer.borderWidth = 1;
+        _knob = [[UIView alloc] init];
+        _knob.backgroundColor = [UIColor colorWithRed:0.33 green:0.76 blue:0.74 alpha:1];
+        _knob.userInteractionEnabled = NO;
+        [self addSubview:_knob];
+        self.accessibilityLabel = @"Směrový joystick";
+    }
+    return self;
+}
+
+- (SDL_scancode)direction
+{
+    return _direction;
+}
+
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+    CGFloat diameter = CGRectGetWidth(self.bounds);
+    CGFloat knobSize = diameter * 0.44;
+    self.layer.cornerRadius = diameter / 2;
+    _knob.bounds = CGRectMake(0, 0, knobSize, knobSize);
+    _knob.center = CGPointMake(diameter / 2 + _offset.x, diameter / 2 + _offset.y);
+    _knob.layer.cornerRadius = knobSize / 2;
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+    CGFloat radius = CGRectGetWidth(self.bounds) / 2;
+    return hypot(point.x - radius, point.y - radius) <= radius;
+}
+
+- (void)updateFromTouch:(UITouch *)touch
+{
+    if (!self.enabled) {
+        return;
+    }
+    CGFloat radius = CGRectGetWidth(self.bounds) / 2;
+    CGPoint point = [touch locationInView:self];
+    CGFloat dx = point.x - radius;
+    CGFloat dy = point.y - radius;
+    CGFloat distance = hypot(dx, dy);
+    CGFloat travel = radius * 0.51;
+    CGFloat scale = distance > travel ? travel / distance : 1;
+    _offset = CGPointMake(dx * scale, dy * scale);
+
+    SDL_scancode direction = SDL_SCANCODE_UNKNOWN;
+    CGFloat threshold = self.deadZone * radius;
+    if (_direction != SDL_SCANCODE_UNKNOWN) {
+        threshold *= 0.76;
+    }
+    if (distance > threshold) {
+        // A small bias toward the held axis avoids chatter near a diagonal.
+        BOOL horizontal = _direction == SDL_SCANCODE_LEFT || _direction == SDL_SCANCODE_RIGHT;
+        BOOL vertical = _direction == SDL_SCANCODE_UP || _direction == SDL_SCANCODE_DOWN;
+        horizontal = fabs(dx) * (horizontal ? 1.15 : 1) >= fabs(dy) * (vertical ? 1.15 : 1);
+        direction = horizontal ? (dx < 0 ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT)
+                               : (dy < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN);
+    }
+    [self setNeedsLayout];
+    [self updateDirection:direction];
+}
+
+- (void)updateDirection:(SDL_scancode)direction
+{
+    if (direction != _direction) {
+        _direction = direction;
+        [self sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+}
+
+- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event
+{
+    [self updateFromTouch:touch];
+    return self.enabled;
+}
+
+- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event
+{
+    [self updateFromTouch:touch];
+    return self.enabled;
+}
+
+- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event
+{
+    [self reset];
+}
+
+- (void)cancelTrackingWithEvent:(UIEvent *)event
+{
+    [self reset];
+}
+
+- (void)reset
+{
+    _offset = CGPointZero;
+    [self setNeedsLayout];
+    [self updateDirection:SDL_SCANCODE_UNKNOWN];
+}
+
+@end
+
 @interface DPEmulatorViewController () <UIDocumentPickerDelegate, DOSPadEmulatorDelegate,
     SDL_uikitopenglview_delegate>
 @end
@@ -34,6 +158,14 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     UIView *_actions;
     UIButton *_pauseButton;
     UIButton *_passwordButton;
+    UIButton *_settingsButton;
+    UIButton *_homeSettingsButton;
+    DynaJoystick *_joystick;
+    SDL_scancode _joystickKey;
+    UIImpactFeedbackGenerator *_bombFeedback;
+    UIStackView *_loading;
+    BOOL _waitingForGameFrame;
+    NSUInteger _launchAttempt;
     NSArray<UIButton *> *_dosButtons;
     NSMutableSet<NSNumber *> *_heldKeys;
     BOOL _running;
@@ -58,6 +190,8 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     _heldKeys = [NSMutableSet set];
     [self configureHome];
     [self configureControls];
+    [self configureLoading];
+    [self refreshControlPreferences];
     [self refreshHome];
 }
 
@@ -103,9 +237,11 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 
     _importButton = [self buttonWithTitle:@"Importovat složku hry" action:@selector(pickGameFolder)];
     _playButton = [self buttonWithTitle:@"Hrát" action:@selector(play)];
-    _home = [[UIStackView alloc] initWithArrangedSubviews:@[title, _status, _importButton, _playButton]];
+    _homeSettingsButton = [self buttonWithTitle:@"Nastavení ovládání" action:NULL];
+    _homeSettingsButton.showsMenuAsPrimaryAction = YES;
+    _home = [[UIStackView alloc] initWithArrangedSubviews:@[title, _status, _importButton, _playButton, _homeSettingsButton]];
     _home.axis = UILayoutConstraintAxisVertical;
-    _home.spacing = 12;
+    _home.spacing = 8;
     _home.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_home];
 
@@ -138,11 +274,106 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     UIButton *enter = [self keyButton:@"↵" label:@"Enter" scancode:SDL_SCANCODE_RETURN inView:_actions];
     UIButton *escape = [self keyButton:@"Esc" label:@"Escape" scancode:SDL_SCANCODE_ESCAPE inView:_actions];
     _dosButtons = @[up, left, down, right, bomb, detonate, enter, escape];
+    [self styleRoundButton:bomb symbol:@"flame.fill" color:[UIColor colorWithRed:0.65 green:0.23 blue:0.13 alpha:1]];
+    [self styleRoundButton:detonate symbol:@"bolt.fill" color:[UIColor colorWithRed:0.18 green:0.32 blue:0.42 alpha:1]];
+    _bombFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
+    _joystick = [[DynaJoystick alloc] initWithFrame:CGRectZero];
+    [_joystick addTarget:self action:@selector(joystickChanged:) forControlEvents:UIControlEventValueChanged];
+    [_directions addSubview:_joystick];
 
     _pauseButton = [self buttonWithTitle:@"Pauza" action:@selector(togglePause)];
     [_directions addSubview:_pauseButton];
     _passwordButton = [self buttonWithTitle:@"Heslo" action:@selector(showPassword)];
     [_directions addSubview:_passwordButton];
+    _settingsButton = [self buttonWithTitle:@"⚙" action:NULL];
+    _settingsButton.accessibilityLabel = @"Nastavení ovládání";
+    _settingsButton.showsMenuAsPrimaryAction = YES;
+    [_actions addSubview:_settingsButton];
+    [_settingsButton addTarget:self action:@selector(releaseKeys) forControlEvents:UIControlEventMenuActionTriggered];
+}
+
+- (void)styleRoundButton:(UIButton *)button symbol:(NSString *)symbol color:(UIColor *)color
+{
+    UIButtonConfiguration *configuration = button.configuration;
+    configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    configuration.baseBackgroundColor = color;
+    configuration.image = [UIImage systemImageNamed:symbol];
+    configuration.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
+    configuration.imagePlacement = NSDirectionalRectEdgeTop;
+    configuration.imagePadding = 3;
+    configuration.contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 0, 0);
+    configuration.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attributes) {
+        NSMutableDictionary *styled = [attributes mutableCopy];
+        styled[NSFontAttributeName] = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        return styled;
+    };
+    button.configuration = configuration;
+}
+
+- (void)configureLoading
+{
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    [spinner startAnimating];
+    UILabel *label = [[UILabel alloc] init];
+    label.text = @"Spouštím hru…";
+    label.textColor = UIColor.whiteColor;
+    _loading = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, label]];
+    _loading.axis = UILayoutConstraintAxisVertical;
+    _loading.spacing = 12;
+    _loading.hidden = YES;
+    _loading.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_loading];
+    [NSLayoutConstraint activateConstraints:@[
+        [_loading.centerXAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerXAnchor],
+        [_loading.centerYAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerYAnchor]
+    ]];
+}
+
+- (UIMenu *)controlOptions:(NSString *)title key:(NSString *)key titles:(NSArray<NSString *> *)titles
+{
+    NSInteger selected = [NSUserDefaults.standardUserDefaults integerForKey:key];
+    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+    __weak typeof(self) weakSelf = self;
+    [titles enumerateObjectsUsingBlock:^(NSString *option, NSUInteger index, BOOL *stop) {
+        UIAction *action = [UIAction actionWithTitle:option image:nil identifier:nil handler:^(UIAction *action) {
+            [weakSelf releaseKeys];
+            [NSUserDefaults.standardUserDefaults setInteger:index forKey:key];
+            [weakSelf refreshControlPreferences];
+        }];
+        action.state = selected == (NSInteger)index ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:action];
+    }];
+    return [UIMenu menuWithTitle:title children:actions];
+}
+
+- (NSInteger)controlPreference:(NSString *)key
+{
+    return MAX(0, MIN(2, [NSUserDefaults.standardUserDefaults integerForKey:key]));
+}
+
+- (void)refreshControlPreferences
+{
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{
+        JoystickSizeKey: @1, JoystickOpacityKey: @1, JoystickSensitivityKey: @1
+    }];
+    BOOL arrows = [NSUserDefaults.standardUserDefaults boolForKey:JoystickArrowsKey];
+    _joystick.hidden = arrows;
+    for (NSUInteger index = 0; index < 4; index++) {
+        _dosButtons[index].hidden = !arrows;
+    }
+    const CGFloat opacity[] = {0.45, 0.72, 1};
+    const CGFloat deadZone[] = {0.38, 0.26, 0.15};
+    _joystick.alpha = opacity[[self controlPreference:JoystickOpacityKey]];
+    _joystick.deadZone = deadZone[[self controlPreference:JoystickSensitivityKey]];
+    UIMenu *menu = [UIMenu menuWithTitle:@"Ovládání" children:@[
+        [self controlOptions:@"Pohyb" key:JoystickArrowsKey titles:@[@"Joystick", @"Šipky"]],
+        [self controlOptions:@"Velikost joysticku" key:JoystickSizeKey titles:@[@"Malá", @"Střední", @"Velká"]],
+        [self controlOptions:@"Neprůhlednost joysticku" key:JoystickOpacityKey titles:@[@"45 %", @"72 %", @"100 %"]],
+        [self controlOptions:@"Citlivost joysticku" key:JoystickSensitivityKey titles:@[@"Nízká", @"Střední", @"Vysoká"]]
+    ]];
+    _homeSettingsButton.menu = menu;
+    _settingsButton.menu = menu;
+    [self.view setNeedsLayout];
 }
 
 - (NSURL *)gameFolder
@@ -284,9 +515,28 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 {
     _running = YES;
     _home.hidden = YES;
+    _waitingForGameFrame = YES;
+    _loading.hidden = NO;
+    [self updatePause];
+    NSUInteger attempt = ++_launchAttempt;
+    // Keep text-mode prompts reachable if this copy needs user input before it draws graphics.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (attempt == self->_launchAttempt) {
+            [self emulatorDidDrawGameFrame];
+        }
+    });
+}
+
+- (void)emulatorDidDrawGameFrame
+{
+    if (!_running || !_waitingForGameFrame) {
+        return;
+    }
+    _waitingForGameFrame = NO;
+    _loading.hidden = YES;
     _controls.hidden = NO;
     self.screenView.hidden = NO;
-    [self updatePause];
+    [_bombFeedback prepare];
 }
 
 - (void)emulatorDidStop
@@ -294,6 +544,8 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     [self releaseKeys];
     _running = NO;
     _paused = NO;
+    _waitingForGameFrame = NO;
+    _loading.hidden = YES;
     _home.hidden = NO;
     _controls.hidden = YES;
     self.screenView.hidden = YES;
@@ -313,26 +565,53 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     // A running DOS session retains its own local game directory.
 }
 
+- (BOOL)pressKey:(SDL_scancode)scancode
+{
+    NSNumber *code = @(scancode);
+    if (!_running || _waitingForGameFrame || _paused || _editingPassword ||
+        !_applicationActive || [_heldKeys containsObject:code]) {
+        return NO;
+    }
+    [_heldKeys addObject:code];
+    [DOSPadEmulator.sharedInstance sendKey:scancode pressed:YES];
+    return YES;
+}
+
+- (void)releaseKey:(SDL_scancode)scancode
+{
+    NSNumber *code = @(scancode);
+    if ([_heldKeys containsObject:code]) {
+        [DOSPadEmulator.sharedInstance sendKey:scancode pressed:NO];
+        [_heldKeys removeObject:code];
+    }
+}
+
 - (void)keyDown:(UIButton *)button
 {
-    NSNumber *code = @(button.tag);
-    if (_running && !_paused && _applicationActive && ![_heldKeys containsObject:code]) {
-        [_heldKeys addObject:code];
-        [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:YES];
+    SDL_scancode scancode = (SDL_scancode)button.tag;
+    if ([self pressKey:scancode] && scancode == SDL_SCANCODE_SPACE) {
+        [_bombFeedback impactOccurred];
+        [_bombFeedback prepare];
     }
 }
 
 - (void)keyUp:(UIButton *)button
 {
-    NSNumber *code = @(button.tag);
-    if ([_heldKeys containsObject:code]) {
-        [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:NO];
-        [_heldKeys removeObject:code];
+    [self releaseKey:(SDL_scancode)button.tag];
+}
+
+- (void)joystickChanged:(DynaJoystick *)joystick
+{
+    [self releaseKey:_joystickKey];
+    _joystickKey = SDL_SCANCODE_UNKNOWN;
+    if (joystick.direction != SDL_SCANCODE_UNKNOWN && [self pressKey:joystick.direction]) {
+        _joystickKey = joystick.direction;
     }
 }
 
 - (void)releaseKeys
 {
+    [_joystick reset];
     for (NSNumber *code in _heldKeys) {
         [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:NO];
     }
@@ -360,6 +639,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
     } else {
         dospad_resume();
     }
+    _joystick.enabled = !suspended;
     for (UIButton *button in _dosButtons) {
         button.enabled = !suspended;
     }
@@ -422,26 +702,30 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 {
     [super viewDidLayoutSubviews];
     CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
-    const CGFloat panelWidth = 140;
+    const CGFloat panelWidth = 136;
     const CGFloat keySize = 44;
-    const CGFloat gap = 4;
+    const CGFloat gap = 2;
     CGFloat height = CGRectGetHeight(safe);
     CGFloat width = CGRectGetWidth(safe);
     _controls.frame = safe;
     _directions.frame = CGRectMake(0, 0, panelWidth, height);
     _actions.frame = CGRectMake(width - panelWidth, 0, panelWidth, height);
 
-    CGFloat directionTop = height - 2 * keySize - gap - 8;
+    CGFloat directionTop = height - 2 * keySize - gap;
     _dosButtons[0].frame = CGRectMake(keySize + gap, directionTop, keySize, keySize);
     for (NSInteger index = 1; index <= 3; index++) {
         _dosButtons[index].frame = CGRectMake((index - 1) * (keySize + gap), directionTop + keySize + gap, keySize, keySize);
     }
-    _pauseButton.frame = CGRectMake(0, 8, panelWidth, keySize);
-    _passwordButton.frame = CGRectMake(0, 8 + keySize + gap, panelWidth, keySize);
-    _dosButtons[4].frame = CGRectMake(8, height - 72, panelWidth - 8, 64);
-    _dosButtons[5].frame = CGRectMake(8, height - 72 - keySize - gap, panelWidth - 8, keySize);
-    _dosButtons[6].frame = CGRectMake(8, 8, 62, keySize);
-    _dosButtons[7].frame = CGRectMake(78, 8, 62, keySize);
+    const CGFloat joystickSizes[] = {88, 112, 136};
+    CGFloat stickSize = joystickSizes[[self controlPreference:JoystickSizeKey]];
+    _joystick.frame = CGRectMake(0, height - stickSize, stickSize, stickSize);
+    _pauseButton.frame = CGRectMake(0, 0, 106, keySize);
+    _passwordButton.frame = CGRectMake(0, keySize + gap, 74, keySize);
+    _dosButtons[4].frame = CGRectMake(panelWidth - 68, height - 68, 68, 68);
+    _dosButtons[5].frame = CGRectMake(panelWidth - 60, height - 68 - 60 - 8, 60, 60);
+    _dosButtons[6].frame = CGRectMake(panelWidth - 92, 0, keySize, keySize);
+    _dosButtons[7].frame = CGRectMake(panelWidth - keySize, 0, keySize, keySize);
+    _settingsButton.frame = CGRectMake(panelWidth - keySize, keySize + gap, keySize, keySize);
 
     [self layoutScreen];
 }
@@ -449,7 +733,7 @@ static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 - (void)layoutScreen
 {
     CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
-    CGRect viewport = CGRectInset(safe, 144, 0);
+    CGRect viewport = safe;
     CGSize pixels = self.screenView.bounds.size;
     if (CGRectIsEmpty(viewport) || pixels.width <= 0 || pixels.height <= 0) {
         return;

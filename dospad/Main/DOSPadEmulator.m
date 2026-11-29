@@ -34,6 +34,8 @@ char diskd[256];
 cmd_entry *cmd_list=0;
 int cmd_count=0;
 static atomic_bool dospad_paused;
+// Read and written on the DOSBox thread while the guest is running.
+static BOOL waitingForGameGraphics;
 int dospad_should_launch_game=0;
 int dospad_command_line_ready=0;
 
@@ -116,6 +118,7 @@ static DOSPadEmulator* _sharedInstance;
         char option[] = "-conf";
         char *config = strdup(self.dospadConfigFile.fileSystemRepresentation);
         char *argv[] = {program, option, config, NULL};
+        waitingForGameGraphics = NO;
         SDL_main(3, argv);
         free(config);
 
@@ -272,8 +275,22 @@ size_t dospad_get_next_command(char *buf, size_t n) {
         return 0;
     NSString *cmd = _sharedInstance.commandList.firstObject;
     [_sharedInstance.commandList removeObjectAtIndex:0];
+    if ([cmd isEqualToString:@"DYNA.EXE"]) {
+        waitingForGameGraphics = YES;
+    }
     strlcpy(buf, cmd.UTF8String, n);
     return strlen(buf);
+}
+
+void dospad_did_draw_graphics(void)
+{
+    if (!waitingForGameGraphics) {
+        return;
+    }
+    waitingForGameGraphics = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [_sharedInstance.delegate emulatorDidDrawGameFrame];
+    });
 }
 
 const char *dospad_config_dir()
