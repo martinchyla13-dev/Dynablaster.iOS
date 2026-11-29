@@ -70,6 +70,7 @@ public final class DosSmoke extends Instrumentation {
             verifyBombPhoto();
             report("bombPhotoTransparentCropAndPersistence");
             report("bombPhotoFieldVariantsAndPersistence");
+            report("tapCalibrationAndColorTolerance");
             result.putString("stream", "\nDyna Blaster Android smoke test: PASS\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
@@ -226,6 +227,14 @@ public final class DosSmoke extends Instrumentation {
             selections[1] = selectFixtureTile(raw[0], 64);
         });
         for (BombTileSelection selected : selections) samples.add(raw[0], selected.bomb, selected.empty);
+        int[] near = new int[320 * 200];
+        raw[0].getPixels(near, 0, 320, 0, 0, 320, 200);
+        near[7 * 320 + 39] = 0xfffd5753;
+        android.graphics.Rect[] matched = {new android.graphics.Rect(), new android.graphics.Rect(),
+            new android.graphics.Rect()};
+        require(samples.replace(near, 320, 200, matched) == 2,
+            "Malá barevná odchylka se má přijmout, podobný cizí objekt zůstat.");
+        require(near[7 * 320 + 39] == 0xff5555ff, "Tolerovaná bomba se má překreslit.");
         activity.getSharedPreferences("ovladani", 0).edit().putBoolean("useBombInGame", true).commit();
         runOnMainSync(() -> findGame(activity.getWindow().getDecorView()).setFieldBombPhoto(saved, samples));
         assertFieldPhotoDrawn();
@@ -238,15 +247,19 @@ public final class DosSmoke extends Instrumentation {
     }
 
     private BombTileSelection selectFixtureTile(android.graphics.Bitmap frame, int left) {
-        BombTileSelection selector = new BombTileSelection(activity, frame, () -> {});
+        BombTileSelection selector = new BombTileSelection(activity, frame, null, () -> {});
         int width = frame.getWidth(), height = frame.getHeight();
         selector.layout(0, 0, width, height);
         selector.draw(new android.graphics.Canvas(android.graphics.Bitmap.createBitmap(
             width, height, android.graphics.Bitmap.Config.ARGB_8888)));
-        sendTileTouch(selector, MotionEvent.ACTION_DOWN, left, 0);
-        sendTileTouch(selector, MotionEvent.ACTION_UP, left + 16, 16);
-        sendTileTouch(selector, MotionEvent.ACTION_DOWN, 24, 8);
-        sendTileTouch(selector, MotionEvent.ACTION_UP, 24, 8);
+        sendTileTouch(selector, MotionEvent.ACTION_DOWN, left + 10, 7);
+        sendTileTouch(selector, MotionEvent.ACTION_UP, left + 10, 7);
+        sendTileTouch(selector, MotionEvent.ACTION_DOWN, 22, 9);
+        sendTileTouch(selector, MotionEvent.ACTION_UP, 22, 9);
+        require(selector.bomb.equals(new android.graphics.Rect(left, 0, left + 16, 16)),
+            "Přibližné klepnutí nezarovnalo políčko s bombou.");
+        require(selector.empty.equals(new android.graphics.Rect(16, 0, 32, 16)),
+            "Přibližné klepnutí nezarovnalo prázdné políčko.");
         return selector;
     }
 

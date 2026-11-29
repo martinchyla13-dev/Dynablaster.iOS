@@ -11,7 +11,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Exact tile comparisons in the host framebuffer. Guest memory is untouched. */
+/** Conservative tile comparisons in the host framebuffer. Guest memory is untouched. */
 final class BombSprites {
     private static final int FORMAT = 0x44594231;
     private static final int MAX_SAMPLES = 8;
@@ -37,7 +37,7 @@ final class BombSprites {
             int changed = 0, first = -1;
             int left = width, top = height, right = 0, bottom = 0;
             for (int i = 0; i < bomb.length; i++) {
-                if (bomb[i] == empty[i]) continue;
+                if (nearColor(bomb[i], empty[i])) continue;
                 int x = i % width, y = i / width;
                 if (x == 0 || x == width - 1 || y == 0 || y == height - 1)
                     throw new IllegalArgumentException("Okraje políček musí být stejné.");
@@ -79,6 +79,19 @@ final class BombSprites {
 
     static boolean validSize(int width, int height) {
         return width >= 8 && height >= 8 && width <= 40 && height <= 40;
+    }
+
+    BombTileSelection.Grid gridFor(Bitmap frame) {
+        for (Sample sample : samples)
+            if (sample.frameWidth == frame.getWidth() && sample.frameHeight == frame.getHeight())
+                return new BombTileSelection.Grid(sample.width, sample.height, sample.gridX, sample.gridY);
+        return null;
+    }
+
+    static boolean nearColor(int a, int b) {
+        return a == b || (Math.abs((a >> 16 & 255) - (b >> 16 & 255)) <= 4
+            && Math.abs((a >> 8 & 255) - (b >> 8 & 255)) <= 4
+            && Math.abs((a & 255) - (b & 255)) <= 4);
     }
 
     int count() { return samples.size(); }
@@ -149,7 +162,7 @@ final class BombSprites {
             for (int y = sample.gridY; y + sample.height <= height; y += sample.height) {
                 for (int x = sample.gridX; x + sample.width <= width; x += sample.width) {
                     int offset = y * width + x;
-                    if (pixels[offset + anchorY * width + anchorX] != sample.bomb[sample.anchor] ||
+                    if (!nearColor(pixels[offset + anchorY * width + anchorX], sample.bomb[sample.anchor]) ||
                             !matches(pixels, width, offset, sample)) continue;
                     for (int row = 0; row < sample.height; row++)
                         System.arraycopy(sample.empty, row * sample.width, pixels,
@@ -166,7 +179,7 @@ final class BombSprites {
     private static boolean matches(int[] pixels, int stride, int offset, Sample sample) {
         for (int row = 0; row < sample.height; row++)
             for (int x = 0; x < sample.width; x++)
-                if (pixels[offset + row * stride + x] != sample.bomb[row * sample.width + x])
+                if (!nearColor(pixels[offset + row * stride + x], sample.bomb[row * sample.width + x]))
                     return false;
         return true;
     }

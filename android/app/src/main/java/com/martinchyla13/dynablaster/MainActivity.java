@@ -334,11 +334,16 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 root.post(() -> teachBombTile(frame));
             }));
         }
-        if (bombSprites.count() > 0) panel.addView(button("Smazat vzorky bomby", () -> {
-            bombSprites.clear();
-            preferences.edit().remove("useBombInGame").apply();
-            applyBombPhoto();
-            dialog.dismiss();
+        if (bombSprites.count() > 0) panel.addView(button("Resetovat kalibraci", () -> {
+            new AlertDialog.Builder(this).setTitle("Resetovat kalibraci?")
+                .setMessage("Uložené vzorky políček se smažou. Fotografie zůstane uložená.")
+                .setNegativeButton("Zrušit", null)
+                .setPositiveButton("Resetovat", (confirm, which) -> {
+                    bombSprites.clear();
+                    preferences.edit().remove("useBombInGame").apply();
+                    applyBombPhoto();
+                    dialog.dismiss();
+                }).show();
         }));
         if (bombPhoto != null) panel.addView(button("Obnovit původní vzhled", () -> {
             bombPhotoStore.remove();
@@ -354,19 +359,76 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private void teachBombTile(Bitmap frame) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(6), dp(2), dp(6), dp(2));
         TextView tip = new TextView(this);
-        tip.setText("Tahem označ celé políčko s bombou. Pak klepni na stejně vypadající prázdné políčko.");
+        tip.setText("Klepni na bombu. Tažením posuneš mapu.");
         panel.addView(tip);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Naučit stav bomby")
-            .setView(panel).setNegativeButton("Zrušit", null).setPositiveButton("Uložit", null).create();
+        LinearLayout body = new LinearLayout(this);
+        panel.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        LinearLayout previews = new LinearLayout(this);
+        previews.setPadding(dp(4), 0, 0, 0);
+        previews.setOrientation(LinearLayout.VERTICAL);
+        android.widget.ImageView bombPreview = tilePreview(previews, "Bomba");
+        android.widget.ImageView emptyPreview = tilePreview(previews, "Prázdné");
+        android.widget.ImageView resultPreview = tilePreview(previews, "Výsledek");
+        ScrollView previewScroll = new ScrollView(this);
+        previewScroll.addView(previews);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel)
+            .setNegativeButton("Zrušit", null).setPositiveButton("Potvrdit", null).create();
         BombTileSelection[] holder = new BombTileSelection[1];
-        BombTileSelection selection = new BombTileSelection(this, frame, () -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(
-                !holder[0].bomb.isEmpty() && !holder[0].empty.isEmpty());
+        TextView dimensions = new TextView(this);
+        BombTileSelection selection = new BombTileSelection(this, frame, bombSprites.gridFor(frame), () -> {
+            BombTileSelection current = holder[0];
+            boolean selected = !current.bomb.isEmpty() && !current.empty.isEmpty()
+                && !current.bomb.equals(current.empty);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selected);
+            tip.setText(current.bomb.isEmpty() ? "Klepni na bombu. Tažením posuneš mapu."
+                : !selected ? "Klepni na prázdné políčko se stejným podkladem."
+                : "Porovnej náhledy. Dalším klepnutím můžeš začít znovu.");
+            dimensions.setText(current.gridLabel());
+            bombPreview.setImageBitmap(tileBitmap(frame, current.bomb));
+            emptyPreview.setImageBitmap(tileBitmap(frame, current.empty));
+            resultPreview.setImageBitmap(selected ? tileResult(frame, current.bomb, current.empty) : null);
         });
         holder[0] = selection;
-        panel.addView(selection, new LinearLayout.LayoutParams(-1, Math.max(dp(88), safe.getHeight() - dp(155))));
+        dimensions.setText(selection.gridLabel());
+        body.addView(selection, new LinearLayout.LayoutParams(0, -1, 1));
+        body.addView(previewScroll, new LinearLayout.LayoutParams(dp(78), -1));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.addView(button("−", () -> selection.zoomBy(1 / 1.5f)));
+        actions.addView(button("+", () -> selection.zoomBy(1.5f)));
+        actions.addView(button("Znovu vybrat", selection::clearSelection));
+        panel.addView(actions);
+        if (selection.canAdjustGrid()) {
+            LinearLayout tuning = new LinearLayout(this);
+            tuning.setGravity(Gravity.CENTER_VERTICAL);
+            tuning.addView(dimensions);
+            for (int[] delta : new int[][] {{-1,0,0,0}, {1,0,0,0}, {0,-1,0,0}, {0,1,0,0},
+                    {0,0,-1,0}, {0,0,1,0}, {0,0,0,-1}, {0,0,0,1}}) {
+                String label = delta[0] != 0 ? (delta[0] > 0 ? "Š+" : "Š−")
+                    : delta[1] != 0 ? (delta[1] > 0 ? "V+" : "V−")
+                    : delta[2] != 0 ? (delta[2] > 0 ? "→" : "←") : (delta[3] > 0 ? "↓" : "↑");
+                Button adjust = button(label, () -> selection.adjustGrid(delta[0], delta[1], delta[2], delta[3]));
+                adjust.setMinWidth(dp(40));
+                adjust.setMinimumWidth(dp(40));
+                adjust.setPadding(dp(4), 0, dp(4), 0);
+                tuning.addView(adjust);
+            }
+            android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(this);
+            strip.addView(tuning);
+            strip.setVisibility(View.GONE);
+            panel.addView(strip);
+            actions.addView(button("Doladit", () ->
+                strip.setVisibility(strip.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
+        }
         showDialog(dialog);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(Math.max(dp(320), safe.getWidth()), Math.max(dp(220), safe.getHeight()));
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xff202124));
+        }
         Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         save.setEnabled(false);
         save.setOnClickListener(view -> {
@@ -377,11 +439,46 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 dialog.dismiss();
                 setExpanded(false);
             } catch (IllegalArgumentException error) {
-                message(error.getMessage() + " Tahem vyber políčko znovu.");
+                message(error.getMessage() + " Zkus jiný podklad nebo dolaď mřížku.");
             } catch (java.io.IOException error) {
                 message("Vzorek se nepodařilo uložit.");
             }
         });
+    }
+
+    private android.widget.ImageView tilePreview(LinearLayout parent, String title) {
+        TextView label = new TextView(this);
+        label.setText(title);
+        parent.addView(label);
+        android.widget.ImageView image = new android.widget.ImageView(this);
+        image.setContentDescription("Náhled: " + title);
+        parent.addView(image, new LinearLayout.LayoutParams(dp(56), dp(48)));
+        return image;
+    }
+
+    private Bitmap tileBitmap(Bitmap frame, android.graphics.Rect area) {
+        return area.isEmpty() ? null :
+            Bitmap.createBitmap(frame, area.left, area.top, area.width(), area.height());
+    }
+
+    private Bitmap tileResult(Bitmap frame, android.graphics.Rect bomb, android.graphics.Rect empty) {
+        int w = bomb.width(), h = bomb.height();
+        int[] foreground = new int[w * h], background = new int[w * h];
+        frame.getPixels(foreground, 0, w, bomb.left, bomb.top, w, h);
+        frame.getPixels(background, 0, w, empty.left, empty.top, w, h);
+        try {
+            BombSprites.Sample sample = new BombSprites.Sample(w, h, frame.getWidth(),
+                frame.getHeight(), 0, 0, foreground, background);
+            Bitmap result = tileBitmap(frame, empty).copy(Bitmap.Config.ARGB_8888, true);
+            float r = .46f * Math.min(sample.sprite.width(), sample.sprite.height());
+            float x = sample.sprite.exactCenterX(), y = sample.sprite.exactCenterY();
+            new android.graphics.Canvas(result).drawBitmap(bombPhoto, null,
+                new android.graphics.RectF(x - r, y - r, x + r, y + r),
+                new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+            return result;
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
     }
 
     private void importBombPhoto(Uri uri) {
@@ -443,7 +540,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     private void writeDiagnostics(Uri destination) {
-        String header = "Dyna Blaster / sestavení 6\n" +
+        String header = "Dyna Blaster / sestavení 7\n" +
             android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL +
             " / Android " + android.os.Build.VERSION.RELEASE + "\n" +
             "Odpálit: " + DOS_LABELS[preferences.getInt("detonateKey", DEFAULT_DETONATE_KEY)] +
