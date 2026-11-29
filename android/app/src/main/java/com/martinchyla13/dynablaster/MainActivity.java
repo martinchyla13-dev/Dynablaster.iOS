@@ -341,10 +341,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         tip.setText("Posuň fotografii prstem. Přibliž ji dvěma prsty.");
         panel.addView(tip);
         BombPhotoCrop crop = new BombPhotoCrop(this, source);
-        int height = Math.max(dp(72), Math.min(dp(210), root.getHeight() - dp(145)));
+        int height = Math.max(dp(72), Math.min(dp(210), safe.getHeight() - dp(185)));
         panel.addView(crop, new LinearLayout.LayoutParams(-1, height));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Kruhový ořez")
-            .setView(panel).setNegativeButton("Zrušit", null)
+            .setView(scroll).setNegativeButton("Zrušit", null)
             .setPositiveButton("Uložit", null).create();
         showDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {

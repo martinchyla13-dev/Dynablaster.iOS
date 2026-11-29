@@ -253,7 +253,7 @@ public final class DosSmoke extends Instrumentation {
         var root = getUiAutomation().getRootInActiveWindow();
         if (root == null) return false;
         for (var node : root.findAccessibilityNodeInfosByText(label)) {
-            if (node.getText() != null && label.contentEquals(node.getText()))
+            if (node.getText() != null && label.equalsIgnoreCase(node.getText().toString()))
                 return node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
         }
         return false;
