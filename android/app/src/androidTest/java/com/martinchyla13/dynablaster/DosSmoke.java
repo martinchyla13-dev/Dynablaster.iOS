@@ -67,6 +67,8 @@ public final class DosSmoke extends Instrumentation {
             report("detonatorDurationsGuestPort60");
             verifyDosKeyboard();
             report("virtualDosKeyboardGuestPort60");
+            verifyBombPhoto();
+            report("bombPhotoTransparentCropAndPersistence");
             result.putString("stream", "\nDyna Blaster Android smoke test: PASS\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
@@ -194,11 +196,60 @@ public final class DosSmoke extends Instrumentation {
         runOnMainSync(() -> click(activity.getWindow().getDecorView(), "×"));
     }
 
-    private boolean enableDosKeyboard() {
+    private void verifyBombPhoto() {
+        BombPhoto store = new BombPhoto(getTargetContext());
+        runOnMainSync(() -> activity.onActivityResult(4, Activity.RESULT_OK,
+            new Intent().setData(Uri.parse(FIXTURE + "/bomb-fixture.png"))));
+        await("Kruhový ořez fotografie", () -> clickActiveWindow("Uložit"));
+        await("Lokální PNG", () -> store.load() != null);
+        android.graphics.Bitmap saved = store.load();
+        require(saved != null && saved.getWidth() == 256 && saved.getHeight() == 256, "Velikost ořezu");
+        require(saved.getPixel(0, 0) == android.graphics.Color.TRANSPARENT, "Průhledný roh PNG");
+        require(saved.getPixel(128, 128) == android.graphics.Color.MAGENTA, "Střed fotografie");
+        await("Náhled po uložení", () -> clickActiveWindow("Hotovo"));
+        await("Návrat do hry se vzhledem bomby", () -> onUi(activity::canTouch));
+        assertBombPhotoDrawn();
+        runOnMainSync(activity::finish);
+        await("Ukončení aktivity po uložení vzhledu", () -> onUi(activity::isDestroyed));
+        startActivity();
+        await("Hra přijímá dotyk po obnovení vzhledu", () -> onUi(activity::canTouch));
+        assertBombPhotoDrawn();
+    }
+
+    private void assertBombPhotoDrawn() {
+        float[] points = controlPoints();
+        runOnMainSync(() -> {
+            GameView view = findGame(activity.getWindow().getDecorView());
+            int[] location = new int[2];
+            view.getLocationInWindow(location);
+            android.graphics.Bitmap screenshot = android.graphics.Bitmap.createBitmap(
+                view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+            view.draw(new android.graphics.Canvas(screenshot));
+            int x = Math.round(points[4] - location[0]);
+            int y = Math.round(points[5] - location[1]);
+            int decorated = screenshot.getPixel(x, y);
+            var prefs = activity.getSharedPreferences("ovladani", 0);
+            float alpha = prefs.getFloat("bombAlpha", .35f);
+            prefs.edit().putFloat("bombAlpha", 0).commit();
+            view.draw(new android.graphics.Canvas(screenshot));
+            int bare = screenshot.getPixel(x, y);
+            prefs.edit().putFloat("bombAlpha", alpha).apply();
+            require(decorated != bare, "Fotografie chybí na tlačítku.");
+            int expectedRed = Math.round((bare >> 16 & 255) * (1 - alpha) + 255 * alpha);
+            int expectedGreen = Math.round((bare >> 8 & 255) * (1 - alpha));
+            require(Math.abs((decorated >> 16 & 255) - expectedRed) <= 2 &&
+                Math.abs((decorated >> 8 & 255) - expectedGreen) <= 2,
+                "Fotografie nedodržela uloženou průhlednost tlačítka.");
+        });
+    }
+
+    private boolean enableDosKeyboard() { return clickActiveWindow("Zobrazit DOS klávesnici"); }
+
+    private boolean clickActiveWindow(String label) {
         var root = getUiAutomation().getRootInActiveWindow();
         if (root == null) return false;
-        for (var node : root.findAccessibilityNodeInfosByText("Zobrazit DOS klávesnici")) {
-            if ("Zobrazit DOS klávesnici".contentEquals(node.getText()))
+        for (var node : root.findAccessibilityNodeInfosByText(label)) {
+            if (node.getText() != null && label.contentEquals(node.getText()))
                 return node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
         }
         return false;

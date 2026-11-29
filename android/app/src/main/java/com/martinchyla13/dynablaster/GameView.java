@@ -25,7 +25,8 @@ final class GameView extends View {
     private final SparseIntArray actions = new SparseIntArray();
     private final int[] size = new int[2];
     private int[] pixels = new int[720 * 480];
-    private Bitmap bitmap;
+    private Bitmap bitmap, bombPhoto;
+    private final Paint bombImage = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private int generation = -1;
     private int stickPointer = -1, direction, editorPointer = -1, editingControl = -1;
     private float originX, originY, offsetX, offsetY, editOffsetX, editOffsetY;
@@ -104,12 +105,23 @@ final class GameView extends View {
         if (editing || (activity.sessionActive() && controlsVisible)) drawControls(canvas);
     }
 
+    void setBombPhoto(Bitmap photo) {
+        bombPhoto = photo;
+        invalidate();
+    }
+
     private void drawControls(Canvas canvas) {
         int mode = mode();
         for (int i = mode == 2 ? 0 : 4; i < 6; i++) {
             float alpha = i == 4 ? pref("bombAlpha", .35f) : i == 5 ? pref("altAlpha", .35f) : pref("arrowAlpha", .35f);
             RectF b = bounds[i];
-            circle(canvas, b.centerX(), b.centerY(), b.width() / 2, alpha, LABELS[i], i == 4 ? 0xffa63b21 : 0xff2e526b);
+            if (i == 4 && bombPhoto != null) {
+                bombImage.setAlpha(Math.round(255 * alpha));
+                canvas.drawBitmap(bombPhoto, null, b, bombImage);
+            } else {
+                circle(canvas, b.centerX(), b.centerY(), b.width() / 2, alpha, LABELS[i],
+                    i == 4 ? 0xffa63b21 : 0xff2e526b);
+            }
         }
         if (mode != 2 && (editing || mode == 1 || stickPointer >= 0)) {
             RectF b = bounds[6];

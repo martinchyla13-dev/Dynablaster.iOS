@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.hardware.input.InputManager;
@@ -32,7 +33,7 @@ import java.io.File;
 import java.util.Locale;
 
 public final class MainActivity extends Activity implements InputManager.InputDeviceListener {
-    private static final int DIRECTORY = 1, ZIP = 2, DIAGNOSTICS = 3;
+    private static final int DIRECTORY = 1, ZIP = 2, DIAGNOSTICS = 3, BOMB_PHOTO = 4;
     private static final String[] DOS_LABELS = {"Levý Alt", "Pravý Alt", "Mezerník", "Enter", "Levý Ctrl"};
     private static final int[] DOS_KEYS = {6, 9, 5, 7, 10};
     private static final String[] PULSE_LABELS = {"100 ms", "200 ms", "500 ms"};
@@ -41,6 +42,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private FrameLayout root, safe;
     private LinearLayout home, toolbar, dosKeyboard;
     private GameView gameView;
+    private BombPhoto bombPhotoStore;
+    private Bitmap bombPhoto;
     private TextView status;
     private Button handle, pause, done;
     private File game;
@@ -64,6 +67,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         setContentView(root);
         gameView = new GameView(this, preferences);
         safe.addView(gameView, fill());
+        bombPhotoStore = new BombPhoto(this);
+        bombPhoto = bombPhotoStore.load();
+        applyBombPhoto();
         buildHome();
         buildToolbar();
         buildDosKeyboard();
@@ -257,6 +263,107 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (request == DIRECTORY || request == ZIP) importGame(data.getData(), request == DIRECTORY);
         if (request == DIAGNOSTICS) writeDiagnostics(data.getData());
+        if (request == BOMB_PHOTO) importBombPhoto(data.getData());
+    }
+
+    private void applyBombPhoto() {
+        gameView.setBombPhoto(preferences.getBoolean("useBombPhoto", false) ? bombPhoto : null);
+    }
+
+    private void bombPhotoSettings() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16), dp(4), dp(16), dp(8));
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        if (bombPhoto != null) {
+            android.widget.ImageView preview = new android.widget.ImageView(this);
+            preview.setContentDescription("Náhled vzhledu bomby");
+            preview.setImageBitmap(bombPhoto);
+            panel.addView(preview, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        }
+        CheckBox inGame = new CheckBox(this);
+        inGame.setText("Použít ve hře");
+        inGame.setEnabled(false);
+        panel.addView(inGame);
+        TextView reason = new TextView(this);
+        reason.setText("DOSBox předává hotový obraz. Položenou bombu v něm nelze spolehlivě odlišit od ostatní grafiky.");
+        panel.addView(reason);
+        CheckBox buttonPhoto = new CheckBox(this);
+        buttonPhoto.setText("Použít jako tlačítko");
+        buttonPhoto.setEnabled(bombPhoto != null);
+        buttonPhoto.setChecked(bombPhoto != null && preferences.getBoolean("useBombPhoto", false));
+        buttonPhoto.setOnCheckedChangeListener((view, enabled) -> {
+            preferences.edit().putBoolean("useBombPhoto", enabled).apply();
+            applyBombPhoto();
+        });
+        panel.addView(buttonPhoto);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Vlastní vzhled bomby")
+            .setView(scroll).setPositiveButton("Hotovo", null).create();
+        panel.addView(button("Vybrat fotografii", () -> {
+            dialog.dismiss();
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            try {
+                startActivityForResult(picker, BOMB_PHOTO);
+            } catch (android.content.ActivityNotFoundException error) {
+                message("V zařízení chybí výběr fotografií.");
+            }
+        }));
+        if (bombPhoto != null) panel.addView(button("Obnovit původní vzhled", () -> {
+            bombPhotoStore.remove();
+            bombPhoto = null;
+            preferences.edit().remove("useBombPhoto").apply();
+            applyBombPhoto();
+            dialog.dismiss();
+        }));
+        showDialog(dialog);
+    }
+
+    private void importBombPhoto(Uri uri) {
+        new Thread(() -> {
+            try {
+                Bitmap source = BombPhoto.decode(this, uri);
+                runOnUiThread(() -> { if (!isDestroyed()) showBombCrop(source); });
+            } catch (java.io.IOException | RuntimeException error) {
+                runOnUiThread(() -> message("Fotografii se nepodařilo otevřít."));
+            }
+        }, "Načtení fotografie bomby").start();
+    }
+
+    private void showBombCrop(Bitmap source) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        TextView tip = new TextView(this);
+        tip.setGravity(Gravity.CENTER);
+        tip.setText("Posuň fotografii prstem. Přibliž ji dvěma prsty.");
+        panel.addView(tip);
+        BombPhotoCrop crop = new BombPhotoCrop(this, source);
+        int height = Math.max(dp(72), Math.min(dp(210), root.getHeight() - dp(145)));
+        panel.addView(crop, new LinearLayout.LayoutParams(-1, height));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Kruhový ořez")
+            .setView(panel).setNegativeButton("Zrušit", null)
+            .setPositiveButton("Uložit", null).create();
+        showDialog(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            Bitmap result = crop.render();
+            dialog.dismiss();
+            root.post(() -> saveBombPhoto(result));
+        });
+    }
+
+    private void saveBombPhoto(Bitmap result) {
+        // Encoding a fixed 256px image is a one-off operation; the game draws only the cached bitmap.
+        try {
+            bombPhotoStore.save(result);
+            if (bombPhoto == null) preferences.edit().putBoolean("useBombPhoto", true).apply();
+            bombPhoto = result;
+            applyBombPhoto();
+            bombPhotoSettings();
+        } catch (java.io.IOException | RuntimeException error) {
+            message("Vzhled bomby se nepodařilo uložit.");
+        }
     }
 
     private void chooseDiagnosticsFile() {
@@ -550,6 +657,10 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         choices.addView(button("Exportovat diagnostiku", () -> {
             dialog.dismiss();
             chooseDiagnosticsFile();
+        }));
+        choices.addView(button("Vlastní vzhled bomby", () -> {
+            dialog.dismiss();
+            root.post(this::bombPhotoSettings);
         }));
         choices.addView(button("Upravit rozložení", () -> { dialog.dismiss(); editLayout(true); }));
         choices.addView(button("Výchozí rozložení", () -> {
