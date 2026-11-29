@@ -22,6 +22,7 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		5A873FA42B7A4ABC9017B312 /* DynaBlaster.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A873FA42B7A4ABC9017B311 /* DynaBlaster.xcassets */; };
 		043DD76F10FD8A0000DED673 /* SDL_alphamult.c in Sources */ = {isa = PBXBuildFile; fileRef = 043DD76B10FD8A0000DED673 /* SDL_alphamult.c */; };
 		043DD77010FD8A0000DED673 /* SDL_alphamult.h in Headers */ = {isa = PBXBuildFile; fileRef = 043DD76C10FD8A0000DED673 /* SDL_alphamult.h */; };
 		043DD77110FD8A0000DED673 /* SDL_blendfillrect.c in Sources */ = {isa = PBXBuildFile; fileRef = 043DD76D10FD8A0000DED673 /* SDL_blendfillrect.c */; };
@@ -763,6 +764,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		5A873FA42B7A4ABC9017B311 /* DynaBlaster.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = DynaBlaster.xcassets; sourceTree = "<group>"; };
 		043DD76B10FD8A0000DED673 /* SDL_alphamult.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = SDL_alphamult.c; sourceTree = "<group>"; };
 		043DD76C10FD8A0000DED673 /* SDL_alphamult.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SDL_alphamult.h; sourceTree = "<group>"; };
 		043DD76D10FD8A0000DED673 /* SDL_blendfillrect.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = SDL_blendfillrect.c; sourceTree = "<group>"; };
@@ -2472,6 +2474,7 @@
 				E7B2BBE92525728100490083 /* screenshot_bg.png */,
 				E7A482451FF733DF00AE7DB6 /* LaunchScreen.storyboard */,
 				E7A482411FF731C100AE7DB6 /* Assets.xcassets */,
+				5A873FA42B7A4ABC9017B311 /* DynaBlaster.xcassets */,
 				E73B77D7127ED67300184D3B /* configs */,
 				E7A01EF51CC9A82E0036A4CF /* Settings.bundle */,
 				E7BE1318128BF31A0046990B /* iDOS-Info.plist */,
@@ -3439,6 +3442,7 @@
 				F2A095812BC3B86300BD25E3 /* PrivacyInfo.xcprivacy in Resources */,
 				E7A482461FF733E400AE7DB6 /* LaunchScreen.storyboard in Resources */,
 				F26258C12CB3B6390040584F /* Main.storyboard in Resources */,
+				5A873FA42B7A4ABC9017B312 /* DynaBlaster.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4368,7 +4372,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 20241003;
+				CURRENT_PROJECT_VERSION = 20261129;
 				DEVELOPMENT_TEAM = 4C8YZND49H;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -4387,7 +4391,8 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/deps/lib",
 				);
-				MARKETING_VERSION = 3.2;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				MARKETING_VERSION = 3.3;
 				OTHER_LDFLAGS = (
 					"-framework",
 					Foundation,
@@ -4411,7 +4416,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 20241003;
+				CURRENT_PROJECT_VERSION = 20261129;
 				DEVELOPMENT_TEAM = 4C8YZND49H;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = dospad/DPPrefix.pch;
@@ -4428,7 +4433,8 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/deps/lib",
 				);
-				MARKETING_VERSION = 3.2;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				MARKETING_VERSION = 3.3;
 				OTHER_LDFLAGS = (
 					"-framework",
 					Foundation,
@@ -4535,7 +4541,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 20241003;
+				CURRENT_PROJECT_VERSION = 20261129;
 				DEVELOPMENT_TEAM = 4C8YZND49H;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = dospad/DPPrefix.pch;
@@ -4553,7 +4559,8 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/deps/lib",
 				);
-				MARKETING_VERSION = 3.2;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				MARKETING_VERSION = 3.3;
 				OTHER_LDFLAGS = (
 					"-framework",
 					Foundation,
@@ -4595,7 +4602,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 20241003;
+				CURRENT_PROJECT_VERSION = 20261129;
 				DEVELOPMENT_TEAM = 4C8YZND49H;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = dospad/DPPrefix.pch;
@@ -4612,7 +4619,8 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/deps/lib",
 				);
-				MARKETING_VERSION = 3.2;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				MARKETING_VERSION = 3.3;
 				OTHER_LDFLAGS = (
 					"-framework",
 					Foundation,

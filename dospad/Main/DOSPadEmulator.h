@@ -22,6 +22,7 @@
 
 - (void)emulatorWillStart:(DOSPadEmulator*)emulator;
 - (void)emulatorDidStop;
+- (void)emulatorDidDrawGameFrame;
 - (void)emulator:(DOSPadEmulator*)emulator saveScreenshot:(NSString*)path;
 - (void)emulator:(DOSPadEmulator *)emulator open:(NSString*)path;
 
