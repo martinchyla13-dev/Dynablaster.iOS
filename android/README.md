@@ -48,4 +48,5 @@ Android portu je v `app/src/main/res/drawable/ic_dyna.xml`.
 
 Zdroj DOSBoxu a jeho úprav podléhá GPLv2 nebo novější verzi. Balíček dodává
 licenční texty z [LICENSE](../LICENSE), [SDL/COPYING](../SDL/COPYING) a
-[Resources/COPYRIGHT.TXT](../Resources/COPYRIGHT.TXT).
+[Resources/COPYRIGHT.TXT](../Resources/COPYRIGHT.TXT). Emulace SN76496 a SAA1099
+jsou dostupné pod [BSD 3-Clause](licenses/MAME-BSD-3-Clause.txt).
