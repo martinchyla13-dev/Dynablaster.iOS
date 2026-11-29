@@ -25,8 +25,8 @@ static NSString * const JoystickSizeKey = @"DynaBlaster.JoystickSize";
 static NSString * const JoystickOpacityKey = @"DynaBlaster.JoystickOpacity";
 static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivity";
 
-@interface DynaJoystick : UIControl
-@property (nonatomic, readonly) SDL_scancode direction;
+@interface DynaJoystick : UIView
+@property (nonatomic, copy) void (^directionChanged)(SDL_scancode direction);
 @property (nonatomic) CGFloat deadZone;
 - (void)reset;
 @end
@@ -35,11 +35,14 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     UIView *_knob;
     CGPoint _offset;
     SDL_scancode _direction;
+    UITouch *_activeTouch;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
 {
     if ((self = [super initWithFrame:frame])) {
+        self.userInteractionEnabled = YES;
+        self.exclusiveTouch = NO;
         self.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
         self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.46].CGColor;
         self.layer.borderWidth = 1;
@@ -52,11 +55,6 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     return self;
 }
 
-- (SDL_scancode)direction
-{
-    return _direction;
-}
-
 - (void)layoutSubviews
 {
     [super layoutSubviews];
@@ -64,8 +62,14 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     CGFloat knobSize = diameter * 0.44;
     self.layer.cornerRadius = diameter / 2;
     _knob.bounds = CGRectMake(0, 0, knobSize, knobSize);
-    _knob.center = CGPointMake(diameter / 2 + _offset.x, diameter / 2 + _offset.y);
     _knob.layer.cornerRadius = knobSize / 2;
+    [self positionKnob];
+}
+
+- (void)positionKnob
+{
+    _knob.center = CGPointMake(CGRectGetMidX(self.bounds) + _offset.x,
+                               CGRectGetMidY(self.bounds) + _offset.y);
 }
 
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
@@ -76,9 +80,6 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 
 - (void)updateFromTouch:(UITouch *)touch
 {
-    if (!self.enabled) {
-        return;
-    }
     CGFloat radius = CGRectGetWidth(self.bounds) / 2;
     CGPoint point = [touch locationInView:self];
     CGFloat dx = point.x - radius;
@@ -101,7 +102,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
         direction = horizontal ? (dx < 0 ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT)
                                : (dy < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN);
     }
-    [self setNeedsLayout];
+    [self positionKnob];
     [self updateDirection:direction];
 }
 
@@ -109,36 +110,46 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
 {
     if (direction != _direction) {
         _direction = direction;
-        [self sendActionsForControlEvents:UIControlEventValueChanged];
+        if (self.directionChanged) {
+            self.directionChanged(direction);
+        }
     }
 }
 
-- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    [self updateFromTouch:touch];
-    return self.enabled;
+    if (!_activeTouch) {
+        _activeTouch = touches.anyObject;
+        [self updateFromTouch:_activeTouch];
+    }
 }
 
-- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    [self updateFromTouch:touch];
-    return self.enabled;
+    if (_activeTouch && [touches containsObject:_activeTouch]) {
+        [self updateFromTouch:_activeTouch];
+    }
 }
 
-- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    [self reset];
+    if (_activeTouch && [touches containsObject:_activeTouch]) {
+        [self reset];
+    }
 }
 
-- (void)cancelTrackingWithEvent:(UIEvent *)event
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    [self reset];
+    if (_activeTouch && [touches containsObject:_activeTouch]) {
+        [self reset];
+    }
 }
 
 - (void)reset
 {
+    _activeTouch = nil;
     _offset = CGPointZero;
-    [self setNeedsLayout];
+    [self positionKnob];
     [self updateDirection:SDL_SCANCODE_UNKNOWN];
 }
 
@@ -278,13 +289,16 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     [self styleRoundButton:detonate symbol:@"bolt.fill" color:[UIColor colorWithRed:0.18 green:0.32 blue:0.42 alpha:1]];
     _bombFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
     _joystick = [[DynaJoystick alloc] initWithFrame:CGRectZero];
-    [_joystick addTarget:self action:@selector(joystickChanged:) forControlEvents:UIControlEventValueChanged];
-    [_directions addSubview:_joystick];
+    __weak DPEmulatorViewController *weakSelf = self;
+    _joystick.directionChanged = ^(SDL_scancode direction) {
+        [weakSelf joystickChangedDirection:direction];
+    };
 
     _pauseButton = [self buttonWithTitle:@"Pauza" action:@selector(togglePause)];
     [_directions addSubview:_pauseButton];
     _passwordButton = [self buttonWithTitle:@"Heslo" action:@selector(showPassword)];
     [_directions addSubview:_passwordButton];
+    [_directions addSubview:_joystick];
     _settingsButton = [self buttonWithTitle:@"⚙" action:NULL];
     _settingsButton.accessibilityLabel = @"Nastavení ovládání";
     _settingsButton.showsMenuAsPrimaryAction = YES;
@@ -321,6 +335,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     _loading.axis = UILayoutConstraintAxisVertical;
     _loading.spacing = 12;
     _loading.hidden = YES;
+    _loading.userInteractionEnabled = NO;
     _loading.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_loading];
     [NSLayoutConstraint activateConstraints:@[
@@ -534,6 +549,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     }
     _waitingForGameFrame = NO;
     _loading.hidden = YES;
+    [self.view bringSubviewToFront:_controls];
     _controls.hidden = NO;
     self.screenView.hidden = NO;
     [_bombFeedback prepare];
@@ -600,12 +616,16 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     [self releaseKey:(SDL_scancode)button.tag];
 }
 
-- (void)joystickChanged:(DynaJoystick *)joystick
+- (void)joystickChangedDirection:(SDL_scancode)direction
 {
     [self releaseKey:_joystickKey];
     _joystickKey = SDL_SCANCODE_UNKNOWN;
-    if (joystick.direction != SDL_SCANCODE_UNKNOWN && [self pressKey:joystick.direction]) {
-        _joystickKey = joystick.direction;
+    if (direction == SDL_SCANCODE_UNKNOWN) {
+        for (NSUInteger index = 0; index < 4; index++) {
+            [self releaseKey:(SDL_scancode)_dosButtons[index].tag];
+        }
+    } else if ([self pressKey:direction]) {
+        _joystickKey = direction;
     }
 }
 
@@ -639,7 +659,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     } else {
         dospad_resume();
     }
-    _joystick.enabled = !suspended;
+    _joystick.userInteractionEnabled = !suspended;
     for (UIButton *button in _dosButtons) {
         button.enabled = !suspended;
     }
@@ -718,7 +738,7 @@ static NSString * const JoystickSensitivityKey = @"DynaBlaster.JoystickSensitivi
     }
     const CGFloat joystickSizes[] = {88, 112, 136};
     CGFloat stickSize = joystickSizes[[self controlPreference:JoystickSizeKey]];
-    _joystick.frame = CGRectMake(0, height - stickSize, stickSize, stickSize);
+    _joystick.frame = CGRectMake(0, height - stickSize - 8, stickSize, stickSize);
     _pauseButton.frame = CGRectMake(0, 0, 106, keySize);
     _passwordButton.frame = CGRectMake(0, keySize + gap, 74, keySize);
     _dosButtons[4].frame = CGRectMake(panelWidth - 68, height - 68, 68, 68);
