@@ -63,6 +63,10 @@ public final class DosSmoke extends Instrumentation {
                 stress();
             }
 
+            verifyDetonatorDurations();
+            report("detonatorDurationsGuestPort60");
+            verifyDosKeyboard();
+            report("virtualDosKeyboardGuestPort60");
             result.putString("stream", "\nDyna Blaster Android smoke test: PASS\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
@@ -144,6 +148,76 @@ public final class DosSmoke extends Instrumentation {
         touch(MotionEvent.ACTION_POINTER_UP, points[2], points[3], points[4], points[5]);
         await("Uvolnění směrové klávesy", () -> color(.15f) == 0x5555ff);
         touch(MotionEvent.ACTION_UP, 1, points[4], points[5]);
+    }
+
+    private void verifyDetonatorDurations() throws Exception {
+        var prefs = activity.getSharedPreferences("ovladani", 0);
+        float[] p = controlPoints();
+        int[] durations = {100, 200, 500};
+        down = SystemClock.uptimeMillis();
+        touch(MotionEvent.ACTION_DOWN, p[0], p[1]);
+        touch(MotionEvent.ACTION_MOVE, p[2], p[3]);
+        await("Směr při diagnostice odpalu", () -> color(.15f) == 0x55ff55);
+        for (int i = 0; i < durations.length; i++) {
+            prefs.edit().putInt("detonatePulse", i).apply();
+            verifyDetonatorTap(p, "38", "B8", durations[i]);
+            require(color(.15f) == 0x55ff55, "Odpálit přerušilo držený směr.");
+        }
+        prefs.edit().putInt("detonateKey", 1).putInt("detonatePulse", 0).apply();
+        verifyDetonatorTap(p, "E0 38", "E0 B8", 100);
+        prefs.edit().remove("detonateKey").remove("detonatePulse").apply();
+        touch(MotionEvent.ACTION_UP, p[2], p[3]);
+        await("Uvolnění směru po diagnostice odpalu", () -> color(.15f) == 0x5555ff);
+    }
+
+    private void verifyDetonatorTap(float[] p, String make, String release, int ms) {
+        String traceBefore = NativeDos.inputTrace();
+        touch(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            p[2], p[3], p[6], p[7]);
+        touch(MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            p[2], p[3], p[6], p[7]);
+        assertPortPulse(traceBefore, make, release, ms);
+    }
+
+    private void verifyDosKeyboard() {
+        runOnMainSync(activity::onBackPressed);
+        runOnMainSync(() -> click(activity.getWindow().getDecorView(), "Nastavení"));
+        await("Nastavení DOS klávesnice", this::enableDosKeyboard);
+        await("Hra má fokus s DOS klávesnicí", () -> onUi(activity::canTouch));
+        String[][] keys = {{"L Alt", "38", "B8"}, {"P Alt", "E0 38", "E0 B8"},
+            {"Mezera", "39", "B9"}, {"Enter", "1C", "9C"}, {"Ctrl", "1D", "9D"}};
+        for (String[] key : keys) {
+            String before = NativeDos.inputTrace();
+            runOnMainSync(() -> click(activity.getWindow().getDecorView(), key[0]));
+            assertPortPulse(before, key[1], key[2], 100);
+        }
+        runOnMainSync(() -> click(activity.getWindow().getDecorView(), "×"));
+    }
+
+    private boolean enableDosKeyboard() {
+        var root = getUiAutomation().getRootInActiveWindow();
+        if (root == null) return false;
+        for (var node : root.findAccessibilityNodeInfosByText("Zobrazit DOS klávesnici")) {
+            if ("Zobrazit DOS klávesnici".contentEquals(node.getText()))
+                return node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        return false;
+    }
+
+    private static void assertPortPulse(String before, String make, String release, int ms) {
+        var pattern = java.util.regex.Pattern.compile(
+            "DOS tick=(\\d+) read 60h " + make + "\n[\\s\\S]*?DOS tick=(\\d+) read 60h " + release + "\n");
+        await("DOS port 60h: " + make + " / " + release + " / " + ms + " ms", () -> {
+            String trace = NativeDos.inputTrace();
+            if (!trace.startsWith(before)) return false;
+            var match = pattern.matcher(trace.substring(before.length()));
+            if (!match.find()) return false;
+            long duration = Long.parseLong(match.group(2)) - Long.parseLong(match.group(1));
+            require(Math.abs(duration - ms) <= 3, "Na DOS portu byl stisk " + duration + " ms.");
+            android.util.Log.i("DynaSmoke", "Guest port 60h " + make + "/" + release +
+                " requested=" + ms + "ms observed=" + duration + "ms");
+            return true;
+        });
     }
 
     private void stress() throws Exception {

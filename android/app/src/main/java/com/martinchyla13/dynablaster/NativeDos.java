@@ -14,6 +14,8 @@ final class NativeDos {
     static native void volume(float value);
     static native boolean audioReady();
     static native String diagnostics();
+    static native void actionPulse(int code, int ms, int source, boolean down);
+    static native String inputTrace();
     static native void suppressAudioOutputForTest(boolean suppress);
 
     private NativeDos() {}

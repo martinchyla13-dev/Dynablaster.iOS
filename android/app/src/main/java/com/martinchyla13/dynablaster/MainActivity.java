@@ -32,10 +32,14 @@ import java.io.File;
 import java.util.Locale;
 
 public final class MainActivity extends Activity implements InputManager.InputDeviceListener {
-    private static final int DIRECTORY = 1, ZIP = 2;
+    private static final int DIRECTORY = 1, ZIP = 2, DIAGNOSTICS = 3;
+    private static final String[] DOS_LABELS = {"Levý Alt", "Pravý Alt", "Mezerník", "Enter", "Levý Ctrl"};
+    private static final int[] DOS_KEYS = {6, 9, 5, 7, 10};
+    private static final String[] PULSE_LABELS = {"100 ms", "200 ms", "500 ms"};
+    private static final int[] PULSES = {100, 200, 500};
     private SharedPreferences preferences;
     private FrameLayout root, safe;
-    private LinearLayout home, toolbar;
+    private LinearLayout home, toolbar, dosKeyboard;
     private GameView gameView;
     private TextView status;
     private Button handle, pause, done;
@@ -62,6 +66,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         safe.addView(gameView, fill());
         buildHome();
         buildToolbar();
+        buildDosKeyboard();
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets protection;
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -194,7 +199,37 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         done.setVisibility(View.GONE);
     }
 
+    private void buildDosKeyboard() {
+        dosKeyboard = new LinearLayout(this);
+        dosKeyboard.setGravity(Gravity.CENTER);
+        dosKeyboard.setBackgroundColor(0xe0202020);
+        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
+            -1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        layout.leftMargin = dp(64);
+        layout.rightMargin = dp(88);
+        safe.addView(dosKeyboard, layout);
+        String[] labels = {"L Alt", "P Alt", "Mezera", "Enter", "Ctrl"};
+        for (int i = 0; i < DOS_KEYS.length; i++) {
+            final int key = DOS_KEYS[i];
+            Button button = button(labels[i], () -> {
+                if (running && !isSuspended()) NativeDos.actionPulse(key, detonateMs(), 3, true);
+            });
+            button.setContentDescription("DOS " + DOS_LABELS[i]);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setPadding(0, 0, 0, 0);
+            dosKeyboard.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        Button close = button("×", () -> dosKeyboard.setVisibility(View.GONE));
+        close.setContentDescription("Skrýt DOS klávesnici");
+        close.setMinWidth(0);
+        close.setMinimumWidth(0);
+        dosKeyboard.addView(close, new LinearLayout.LayoutParams(dp(34), -2));
+        dosKeyboard.setVisibility(View.GONE);
+    }
+
     private void showHome() {
+        dosKeyboard.setVisibility(View.GONE);
         home.setVisibility(View.VISIBLE);
         status.setText(game == null ? "Vyberte původní DOS soubory hry se souborem DYNA.EXE."
                 : "Hra je připravena ke spuštění.");
@@ -219,8 +254,38 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if ((request == DIRECTORY || request == ZIP) && result == RESULT_OK && data != null)
-            importGame(data.getData(), request == DIRECTORY);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request == DIRECTORY || request == ZIP) importGame(data.getData(), request == DIRECTORY);
+        if (request == DIAGNOSTICS) writeDiagnostics(data.getData());
+    }
+
+    private void chooseDiagnosticsFile() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+            .putExtra(Intent.EXTRA_TITLE, "dyna-blaster-diagnostika.txt");
+        try {
+            startActivityForResult(intent, DIAGNOSTICS);
+        } catch (android.content.ActivityNotFoundException exception) {
+            message("V zařízení chybí výběr souborů.");
+        }
+    }
+
+    private void writeDiagnostics(Uri destination) {
+        String header = "Dyna Blaster / sestavení 3\n" +
+            android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL +
+            " / Android " + android.os.Build.VERSION.RELEASE + "\n" +
+            "Odpálit: " + DOS_LABELS[preferences.getInt("detonateKey", 0)] +
+            " / " + detonateMs() + " ms\n";
+        new Thread(() -> {
+            try (var output = getContentResolver().openOutputStream(destination, "wt")) {
+                if (output == null) throw new java.io.IOException("Výstup nelze otevřít");
+                String report = header + NativeDos.diagnostics() + "\n\n" + NativeDos.inputTrace();
+                output.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                runOnUiThread(() -> message("Diagnostický protokol uložen."));
+            } catch (java.io.IOException | SecurityException error) {
+                runOnUiThread(() -> message("Diagnostiku se nepodařilo uložit."));
+            }
+        }, "Export diagnostiky").start();
     }
 
     void importGame(Uri uri, boolean tree) {
@@ -390,7 +455,13 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         int before = actionSources[key];
         int after = down ? before | source : before & ~source;
         actionSources[key] = after;
-        if ((before == 0) != (after == 0)) NativeDos.key(key, after != 0);
+        if ((before == 0) == (after == 0)) return;
+        if (key == 6) {
+            NativeDos.actionPulse(DOS_KEYS[preferences.getInt("detonateKey", 0)],
+                detonateMs(), source, after != 0);
+        } else {
+            NativeDos.key(key, after != 0);
+        }
     }
 
     private void updateDirection() {
@@ -399,6 +470,19 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         if (activeDirection != 0) NativeDos.key(activeDirection, false);
         if (next != 0) NativeDos.key(next, true);
         activeDirection = next;
+    }
+
+    private int detonateMs() { return PULSES[preferences.getInt("detonatePulse", 0)]; }
+
+    private Button diagnosticChoice(String title, String preference, String[] labels) {
+        Button choice = button(title + ": " + labels[preferences.getInt(preference, 0)], () -> {});
+        choice.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(labels, preferences.getInt(preference, 0), (list, position) -> {
+                preferences.edit().putInt(preference, position).apply();
+                choice.setText(title + ": " + labels[position]);
+                list.dismiss();
+            }).setNegativeButton("Zavřít", null).show());
+        return choice;
     }
 
     private void password() {
@@ -454,6 +538,19 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 gameView.invalidate();
             }).setNegativeButton("Zavřít", null).show());
         choices.addView(mode);
+        choices.addView(diagnosticChoice("Klávesa tlačítka Odpálit", "detonateKey", DOS_LABELS));
+        choices.addView(diagnosticChoice("Délka stisku Odpálit", "detonatePulse", PULSE_LABELS));
+        if (running) {
+            choices.addView(button("Zobrazit DOS klávesnici", () -> {
+                dialog.dismiss();
+                setExpanded(false);
+                dosKeyboard.setVisibility(View.VISIBLE);
+            }));
+        }
+        choices.addView(button("Exportovat diagnostiku", () -> {
+            dialog.dismiss();
+            chooseDiagnosticsFile();
+        }));
         choices.addView(button("Upravit rozložení", () -> { dialog.dismiss(); editLayout(true); }));
         choices.addView(button("Výchozí rozložení", () -> {
             SharedPreferences.Editor edit = preferences.edit();
@@ -532,7 +629,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     @Override public void onBackPressed() {
-        if (gameView.editing) editLayout(false);
+        if (dosKeyboard.getVisibility() == View.VISIBLE) dosKeyboard.setVisibility(View.GONE);
+        else if (gameView.editing) editLayout(false);
         else if (running && expanded) setExpanded(false);
         else if (running) setExpanded(true);
         else super.onBackPressed();

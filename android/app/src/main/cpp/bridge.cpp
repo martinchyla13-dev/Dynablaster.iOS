@@ -26,6 +26,8 @@
 #include "DynaControlGeometry.h"
 #include "platform.h"
 bool dosKeyboardHasRoom();
+void installDosKeyboardTrace();
+void sendDosKey(KBD_KEYS key, bool down, bool repeat);
 unsigned dosTimerHandlerCount();
 void clearDosTimerHandlers();
 void clearDosShell();
@@ -38,7 +40,10 @@ struct StopSession {};
 using Clock = std::chrono::steady_clock;
 std::mutex inputLock, frameLock;
 std::condition_variable inputChanged;
-std::deque<KBD_KEYS> input;
+struct KeyRequest { KBD_KEYS key; unsigned ms; bool action; };
+std::deque<KeyRequest> input;
+std::mutex traceLock;
+std::deque<std::string> keyTrace;
 std::array<bool, KBD_LAST> held{};
 std::array<Bitu, KBD_LAST> releaseAt{}, nextPress{};
 KBD_KEYS desiredDirection = KBD_NONE, liveDirection = KBD_NONE;
@@ -49,16 +54,42 @@ std::atomic<bool> stopping{false}, suspended{false}, flush{false};
 std::vector<jint> backBuffer, frame;
 int frameWidth, frameHeight, width, height, generation;
 constexpr KBD_KEYS keyMap[] = {KBD_NONE, KBD_left, KBD_right, KBD_up, KBD_down,
-    KBD_space, KBD_leftalt, KBD_enter, KBD_esc};
+    KBD_space, KBD_leftalt, KBD_enter, KBD_esc, KBD_rightalt, KBD_leftctrl};
 constexpr KBD_KEYS letters[] = {KBD_a, KBD_b, KBD_c, KBD_d, KBD_e, KBD_f, KBD_g, KBD_h,
     KBD_i, KBD_j, KBD_k, KBD_l, KBD_m, KBD_n, KBD_o, KBD_p, KBD_q, KBD_r, KBD_s, KBD_t,
     KBD_u, KBD_v, KBD_w, KBD_x, KBD_y, KBD_z};
 constexpr KBD_KEYS digits[] = {KBD_0, KBD_1, KBD_2, KBD_3, KBD_4, KBD_5,
     KBD_6, KBD_7, KBD_8, KBD_9};
 
-void pushKey(KBD_KEYS key, bool down) {
+const char *keyName(KBD_KEYS key) {
+    switch (key) {
+        case KBD_leftalt: return "LALT";
+        case KBD_rightalt: return "RALT";
+        case KBD_leftctrl: return "LCTRL";
+        case KBD_space: return "SPACE";
+        case KBD_enter: return "ENTER";
+        default: return nullptr;
+    }
+}
+
+void traceKey(const char *format, ...) {
+    char entry[128];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(entry, sizeof(entry), format, args);
+    va_end(args);
+    const std::lock_guard lock(traceLock);
+    if (keyTrace.size() == 256) keyTrace.pop_front();
+    keyTrace.emplace_back(entry);
+}
+
+void pushKey(KBD_KEYS key, bool down, bool repeat = true) {
     if (held[key] != down) {
-        KEYBOARD_AddKey(key, down);
+        sendDosKey(key, down, repeat);
+        if (auto name = keyName(key))
+            traceKey("DOS tick=%llu send %s %s move=%d",
+                static_cast<unsigned long long>(PIC_Ticks), name, down ? "down" : "up",
+                static_cast<int>(liveDirection));
         held[key] = down;
         ++keysSent;
     }
@@ -100,16 +131,15 @@ void serviceKeys() {
     std::array<bool, KBD_LAST> deferred{};
     bool textDeferred = false;
     for (auto it = input.begin(); it != input.end() && dosKeyboardHasRoom();) {
-        const auto key = *it;
-        const bool gameAction = key == KBD_leftalt || key == KBD_space;
+        const auto [key, ms, gameAction] = *it;
         if (held[key] || now < nextPress[key] || deferred[key] || (!gameAction && textDeferred)) {
             deferred[key] = true;
             textDeferred |= !gameAction;
             ++it;
             continue;
         }
-        pushKey(key, true);
-        releaseAt[key] = now + (key == KBD_leftalt ? 100 : 45);
+        pushKey(key, true, false);
+        releaseAt[key] = now + ms;
         it = input.erase(it);
     }
 }
@@ -130,15 +160,21 @@ void closeDosFiles() {
     }
 }
 
-void enqueue(KBD_KEYS key, bool down) {
+void enqueue(KBD_KEYS key, bool down, unsigned ms = 45, bool action = false) {
     const std::lock_guard lock(inputLock);
-    if (suspended || stopping) return;
+    if (suspended || stopping) {
+        if (action) traceKey("JNI reject suspended=%d stopping=%d", suspended.load(), stopping.load());
+        return;
+    }
     if (movement(key)) {
         if (down) desiredDirection = key;
         else if (desiredDirection == key) desiredDirection = KBD_NONE;
     } else if (down) {
-        if (input.size() < 128) input.push_back(key);
-        else ++inputDrops;
+        if (input.size() < 128) input.push_back({key, ms, action || key == KBD_space || key == KBD_leftalt});
+        else {
+            ++inputDrops;
+            if (action) traceKey("JNI reject full queue");
+        }
     }
 }
 
@@ -158,6 +194,15 @@ void configure(Config &config, const std::string &game) {
     startup->HandleInputline("dyna.exe");
     startup->HandleInputline("exit");
 }
+}
+
+void traceDosPortRead(Bitu tick, unsigned scan, bool extended) {
+    switch (scan & 0x7f) {
+        case 0x38: case 0x1d: case 0x39: case 0x1c:
+            traceKey("DOS tick=%llu read 60h %s%02X",
+                static_cast<unsigned long long>(tick), extended ? "E0 " : "", scan);
+            break;
+    }
 }
 
 void GFX_Events() {
@@ -271,6 +316,7 @@ extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(run)(JNIEnv *env, jclass, jstring 
         DOSBOX_Init();
         configure(config, game);
         config.Init();
+        installDosKeyboardTrace();
         timerHandlers = dosTimerHandlerCount();
         config.StartUp();
     } catch (const StopSession &) {
@@ -316,7 +362,7 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(pause)(JNIEnv *, jclass, jboolean pau
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_DYNA(key)(JNIEnv *, jclass, jint code, jboolean down) {
-    if (code > 0 && code < static_cast<int>(std::size(keyMap))) enqueue(keyMap[code], down);
+    if (code > 0 && code < static_cast<int>(std::size(keyMap))) enqueue(keyMap[code], down, code == 6 ? 100 : 45);
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_DYNA(character)(JNIEnv *, jclass, jchar c) {
@@ -370,3 +416,24 @@ extern "C" JNIEXPORT void JNICALL JNI_DYNA(suppressAudioOutputForTest)(JNIEnv *,
     suppressAudioOutputForTest(suppress);
 }
 #endif
+
+
+extern "C" JNIEXPORT void JNICALL JNI_DYNA(actionPulse)(JNIEnv *, jclass,
+        jint code, jint ms, jint source, jboolean down) {
+    if (code <= 0 || code >= static_cast<int>(std::size(keyMap))) return;
+    const auto key = keyMap[code];
+    const auto name = keyName(key);
+    if (!name) return;
+    traceKey("UI ms=%u source=%d %s %s pulse=%dms",
+        SDL_GetTicks(), source, name, down ? "down" : "up", ms);
+    if (down) enqueue(key, true, std::clamp(ms, 100, 500), true);
+}
+
+extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(inputTrace)(JNIEnv *env, jclass) {
+    std::string contents;
+    {
+        const std::lock_guard lock(traceLock);
+        for (const auto &entry : keyTrace) contents += entry + "\n";
+    }
+    return env->NewStringUTF(contents.c_str());
+}

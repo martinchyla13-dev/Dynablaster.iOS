@@ -158,15 +158,13 @@ final class GameView extends View {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
-                for (int i = 4; i < 6; i++) {
-                    if (bounds[i].contains(x, y)) {
-                        int key = KEYS[i];
-                        actions.put(pointer, key);
-                        activity.touchAction(key, true);
-                        if (key == 5 && pref("haptics", .35f) > 0)
-                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                        return true;
-                    }
+                int action = actionAt(x, y);
+                if (action != 0) {
+                    actions.put(pointer, action);
+                    activity.touchAction(action, true);
+                    if (action == 5 && pref("haptics", .35f) > 0)
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    return true;
                 }
                 if (stickPointer == -1) beginMovement(pointer, x, y);
                 return true;
@@ -192,6 +190,21 @@ final class GameView extends View {
             default:
                 return true;
         }
+    }
+
+    private int actionAt(float x, float y) {
+        int closest = 0;
+        double distance = Double.POSITIVE_INFINITY;
+        for (int i = 4; i < 6; i++) {
+            RectF button = bounds[i];
+            if (!button.contains(x, y)) continue;
+            double candidate = Math.hypot(x - button.centerX(), y - button.centerY());
+            if (candidate < distance) {
+                closest = KEYS[i];
+                distance = candidate;
+            }
+        }
+        return closest;
     }
 
     private void beginMovement(int pointer, float x, float y) {
