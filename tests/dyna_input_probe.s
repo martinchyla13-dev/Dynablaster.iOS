@@ -79,6 +79,19 @@ finish:
     out 0x61, al
     mov ax, 3
     int 0x10
+    mov dx, offset result_name
+    xor cx, cx
+    mov ah, 0x3c
+    int 0x21
+    jc exit_dos
+    mov bx, ax
+    mov dx, offset result
+    mov cx, 3
+    mov ah, 0x40
+    int 0x21
+    mov ah, 0x3e
+    int 0x21
+exit_dos:
     mov ax, 0x4c00
     int 0x21
 keyboard:
@@ -101,9 +114,11 @@ right_up:
 space:
     cmp al, 0x39
     jne alt
+    inc byte ptr cs:[space_seen]
     add byte ptr cs:[count_color], 1
     cmp byte ptr cs:[right_color], 10
     jne acknowledge
+    inc byte ptr cs:[space_moving]
     mov byte ptr cs:[overlap], 12
     jmp acknowledge
 alt:
@@ -117,6 +132,7 @@ alt_make:
     mov byte ptr cs:[alt_color], 11
     cmp byte ptr cs:[right_color], 10
     jne acknowledge
+    inc byte ptr cs:[alt_moving]
     inc byte ptr cs:[alt_count]
     and byte ptr cs:[alt_count], 3
     or byte ptr cs:[alt_count], 12
@@ -139,3 +155,8 @@ alt_count: .byte 12
 quit: .byte 0
 old_offset: .word 0
 old_segment: .word 0
+result_name: .asciz "PROBE.DAT"
+result:
+space_seen: .byte 0
+space_moving: .byte 0
+alt_moving: .byte 0

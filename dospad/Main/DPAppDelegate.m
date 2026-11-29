@@ -21,6 +21,10 @@
 #import <AVFoundation/AVFoundation.h>
 #include "../../dosbox/src/ios/dyna_ios.h"
 
+#if TARGET_OS_SIMULATOR && defined(DYNA_IOS_SIMULATOR_SMOKE)
+#import "../../tests/DynaSimulatorSmoke.inc"
+#endif
+
 @implementation DPAppDelegate {
     dispatch_source_t _healthTimer;
     NSTimer *_uiHeartbeat;
@@ -81,6 +85,13 @@
     _audioInterrupted = NO;
     [self activateAudioRoute];
     [self.emulatorController setApplicationActive:YES];
+#if TARGET_OS_SIMULATOR && defined(DYNA_IOS_SIMULATOR_SMOKE)
+    if ([NSProcessInfo.processInfo.environment[@"DYNA_SMOKE"] isEqualToString:@"1"]) {
+        [self.emulatorController loadViewIfNeeded];
+        self.emulatorController.screenView.hidden = NO;
+        DynaStartSimulatorSmoke();
+    }
+#endif
     dyna_ios_ui_heartbeat();
     if (!_uiHeartbeat) {
         __weak DPAppDelegate *weakSelf = self;

@@ -156,6 +156,7 @@ extern "C" void dyna_ios_session_start()
 }
 
 extern "C" void dyna_ios_ui_heartbeat() { lastUI = ms(); }
+extern "C" unsigned dyna_ios_timer_count() { return timerCount.load(); }
 extern "C" void dyna_ios_audio_callback(unsigned underrun)
 {
 	lastAudio = ms();
