@@ -6,6 +6,10 @@ on:
     paths: ['android/**', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
+concurrency:
+  group: dyna-blaster-android-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

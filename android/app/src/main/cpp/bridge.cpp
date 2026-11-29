@@ -13,11 +13,13 @@
 #include <string>
 #include <vector>
 #include "dosbox.h"
+#include "dos_inc.h"
 #include "control.h"
 #include "programs.h"
 #include "setup.h"
 #include "video.h"
 #include "render.h"
+#include "vga.h"
 #include "mapper.h"
 #include "keyboard.h"
 #include "DynaControlGeometry.h"
@@ -56,6 +58,22 @@ void pushKey(KBD_KEYS key, bool down) {
 void clearKeys() {
     releaseAt.fill({});
     for (int key = 1; key < KBD_LAST; ++key) pushKey(static_cast<KBD_KEYS>(key), false);
+}
+
+void closeDosFiles() {
+    for (auto &file : Files) {
+        if (!file) continue;
+        if (file->IsOpen()) {
+            file->refCtr = 1;
+            file->Close();
+        }
+        delete file;
+        file = nullptr;
+    }
+    for (auto &device : Devices) {
+        delete device;
+        device = nullptr;
+    }
 }
 
 void enqueue(KBD_KEYS key, bool down) {
@@ -187,6 +205,10 @@ extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(run)(JNIEnv *env, jclass, jstring 
     control = &config;
     const char *error = nullptr;
     try {
+        // The DOSBox desktop frontend normally restarts the whole process.
+        // Reset cached VGA timings so the new PIC schedules its first frame.
+        vga = {};
+        render = {};
         DOSBOX_Init();
         configure(config, game);
         config.Init();
@@ -202,6 +224,7 @@ extern "C" JNIEXPORT jstring JNICALL JNI_DYNA(run)(JNIEnv *env, jclass, jstring 
     }
     closeAudio();
     clearDosShell();
+    closeDosFiles();
     clearDosPrograms();
     clearDosVirtualDrive();
     stopping = true;

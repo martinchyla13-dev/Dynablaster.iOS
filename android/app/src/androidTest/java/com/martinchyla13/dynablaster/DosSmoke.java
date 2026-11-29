@@ -37,13 +37,13 @@ public final class DosSmoke extends Instrumentation {
             report("folderGraphicsAudioAndMultiTouch");
 
             runOnMainSync(activity::finish);
-            waitForIdleSync();
+            await("Ukončení aktivity", () -> onUi(activity::isDestroyed));
             startActivity();
             assertDemo();
             report("automaticLaunchAndInputReset");
 
             runOnMainSync(activity::finish);
-            waitForIdleSync();
+            await("Ukončení aktivity", () -> onUi(activity::isDestroyed));
             new java.io.File(getTargetContext().getFilesDir(), "game/DYNA.EXE").delete();
             new java.io.File(getTargetContext().getFilesDir(), "game").delete();
             startActivity();
