@@ -13,7 +13,7 @@ Nativní aplikace pro iPhone s iOS 15 a novějším spouští původní DOS verz
 ## Ovládání a rozložení
 
 - Nastavení nabízí plovoucí joystick, pevnou páčku nebo šipky. Nové instalace začínají plovoucím joystickem a roztažením na celou bezpečnou plochu. Režim 4:3 je dostupný v nabídce herního obrazu. Oba režimy zobrazují celý výstup emulátoru.
-- V **Upravit rozložení** přetáhněte jednotlivé prvky do požadované polohy. **Obnovit polohy** vrátí jejich výchozí umístění. Plovoucí joystick vzniká v místě dotyku. Jeho aktivní oblast lze rozšířit nebo zúžit a polohu pevné páčky lze nastavit samostatně.
+- V **Upravit rozložení** přetáhněte jednotlivé prvky do požadované polohy. **Výchozí rozložení** vrátí jejich původní velikosti a umístění. Plovoucí joystick vzniká v místě dotyku. Jeho aktivní oblast lze rozšířit nebo zúžit a polohu pevné páčky lze nastavit samostatně.
 - Bluetooth ovladač s rozšířeným profilem Apple GameController používá směrový kříž nebo levou páčku k pohybu. Tlačítko A pokládá bombu, B odpaluje, X odpovídá Enteru, Y klávese Esc a Menu přepíná pauzu. V nastavení lze při připojení ovladače skrýt dotykové ovládání.
 - Nastavení velikosti, neprůhlednosti, citlivosti, mrtvé zóny, výchylky, haptiky i hlasitosti se ukládá v zařízení. Nulová neprůhlednost joysticku skryje kresbu páčky a ponechá její aktivní oblast.
 

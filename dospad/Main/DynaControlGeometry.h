@@ -2,11 +2,17 @@
 #define DYNA_CONTROL_GEOMETRY_H
 
 #include <math.h>
+#include <stdint.h>
 
 typedef enum { DynaNeutral, DynaLeft, DynaRight, DynaUp, DynaDown } DynaDirection;
 
 typedef struct { double x, y; } DynaPoint;
 typedef struct { double x, y, width, height; } DynaRect;
+typedef struct {
+    uintptr_t touch;
+    DynaPoint origin;
+    DynaDirection direction;
+} DynaStickState;
 
 static inline double DynaClamp(double value, double minimum, double maximum)
 {
@@ -41,6 +47,28 @@ static inline DynaDirection DynaDirectionForOffset(DynaPoint offset, double dead
     if (previous == DynaUp || previous == DynaDown) y *= 1.18;
     if (x >= y) return offset.x < 0 ? DynaLeft : DynaRight;
     return offset.y < 0 ? DynaUp : DynaDown;
+}
+
+static inline int DynaStickBegin(DynaStickState *stick, uintptr_t touch, DynaPoint origin)
+{
+    if (stick->touch || !touch) return 0;
+    *stick = (DynaStickState){touch, origin, DynaNeutral};
+    return 1;
+}
+
+static inline DynaPoint DynaStickMove(DynaStickState *stick, DynaPoint point,
+                                     double deadZone, double sensitivity)
+{
+    DynaPoint offset = {point.x - stick->origin.x, point.y - stick->origin.y};
+    stick->direction = DynaDirectionForOffset(offset, deadZone, sensitivity, stick->direction);
+    return offset;
+}
+
+static inline int DynaStickEnd(DynaStickState *stick, uintptr_t touch)
+{
+    if (!touch || stick->touch != touch) return 0;
+    *stick = (DynaStickState){0};
+    return 1;
 }
 
 static inline DynaPoint DynaControlCenter(DynaPoint normalized, double width, double height,

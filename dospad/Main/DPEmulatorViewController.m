@@ -82,9 +82,8 @@ static NSString *PositionKey(NSInteger index)
 @implementation DynaJoystick {
     UIView *_base;
     UIView *_knob;
-    CGPoint _origin;
+    DynaStickState _stick;
     UITouch *_activeTouch;
-    DynaDirection _direction;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -113,11 +112,11 @@ static NSString *PositionKey(NSInteger index)
 
 - (void)refresh
 {
-    _base.hidden = _floating && !_activeTouch;
+    _base.hidden = _floating && !_stick.touch;
     _base.alpha = _opacity;
     _base.bounds = CGRectMake(0, 0, _diameter, _diameter);
     _base.layer.cornerRadius = _diameter / 2;
-    _base.center = _activeTouch ? _origin : _fixedCenter;
+    _base.center = _stick.touch ? CGPointMake(_stick.origin.x, _stick.origin.y) : _fixedCenter;
     CGFloat knob = _diameter * 0.42;
     _knob.bounds = CGRectMake(0, 0, knob, knob);
     _knob.layer.cornerRadius = knob / 2;
@@ -133,8 +132,6 @@ static NSString *PositionKey(NSInteger index)
 
 - (void)updateDirection:(DynaDirection)direction
 {
-    if (direction == _direction) return;
-    _direction = direction;
     const SDL_scancode codes[] = {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
                                   SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
     if (self.directionChanged) self.directionChanged(codes[direction]);
@@ -143,18 +140,21 @@ static NSString *PositionKey(NSInteger index)
 - (void)updateFromTouch
 {
     CGPoint point = [_activeTouch locationInView:self];
-    DynaPoint offset = {point.x - _origin.x, point.y - _origin.y};
+    DynaDirection previous = _stick.direction;
+    DynaPoint offset = DynaStickMove(&_stick, (DynaPoint){point.x, point.y}, _deadZone, _sensitivity);
     [self showOffset:offset];
-    [self updateDirection:DynaDirectionForOffset(offset, _deadZone, _sensitivity, _direction)];
+    if (_stick.direction != previous) [self updateDirection:_stick.direction];
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    if (_activeTouch) return;
-    _activeTouch = touches.anyObject;
-    _origin = _floating ? [_activeTouch locationInView:self] : _fixedCenter;
-    [self refresh];
-    [self updateFromTouch];
+    UITouch *touch = touches.anyObject;
+    CGPoint origin = _floating ? [touch locationInView:self] : _fixedCenter;
+    if (DynaStickBegin(&_stick, (uintptr_t)(__bridge const void *)touch, (DynaPoint){origin.x, origin.y})) {
+        _activeTouch = touch;
+        [self refresh];
+        [self updateFromTouch];
+    }
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
@@ -174,9 +174,11 @@ static NSString *PositionKey(NSInteger index)
 
 - (void)reset
 {
-    _activeTouch = nil;
-    [self refresh];
-    [self updateDirection:DynaNeutral];
+    if (DynaStickEnd(&_stick, (uintptr_t)(__bridge const void *)_activeTouch)) {
+        _activeTouch = nil;
+        [self refresh];
+        [self updateDirection:DynaNeutral];
+    }
 }
 
 @end
@@ -348,6 +350,11 @@ static NSString *PositionKey(NSInteger index)
     [_controls addSubview:_toolbar];
 
     _handle = [self buttonWithTitle:@"⌄" action:@selector(toggleToolbar)];
+    UIButtonConfiguration *handleStyle = [UIButtonConfiguration plainButtonConfiguration];
+    handleStyle.title = @"⌄";
+    handleStyle.baseForegroundColor = UIColor.whiteColor;
+    handleStyle.contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 0, 0);
+    _handle.configuration = handleStyle;
     _handle.accessibilityLabel = @"Herní nabídka";
     [_controls addSubview:_handle];
     for (NSNumber *value in @[@(UISwipeGestureRecognizerDirectionDown), @(UISwipeGestureRecognizerDirectionUp)]) {
@@ -411,6 +418,7 @@ static NSString *PositionKey(NSInteger index)
     _handle.configuration = configuration;
     _handle.accessibilityValue = expanded ? @"Rozbalená" : @"Skrytá";
     [UIView animateWithDuration:animated && !UIAccessibilityIsReduceMotionEnabled() ? 0.18 : 0
+                          delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:^{
         self->_toolbar.alpha = expanded ? MAX(0.02, [self preference:ToolbarOpacityKey]) : 0;
         self->_toolbar.transform = expanded ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, -10);
@@ -667,7 +675,7 @@ static NSString *PositionKey(NSInteger index)
     }
     _editHandles = handles;
     UIButton *done = [self buttonWithTitle:@"Hotovo" action:@selector(stopLayoutEditor)];
-    UIButton *reset = [self buttonWithTitle:@"Obnovit polohy" action:@selector(resetLayout)];
+    UIButton *reset = [self buttonWithTitle:@"Výchozí rozložení" action:@selector(resetLayout)];
     UIStackView *bar = [[UIStackView alloc] initWithArrangedSubviews:@[reset, done]];
     bar.spacing = 8;
     bar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -691,10 +699,14 @@ static NSString *PositionKey(NSInteger index)
 
 - (void)resetLayout
 {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     for (NSUInteger i = 0; i < 7; i++) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:PositionKey(i)];
+        [defaults removeObjectForKey:PositionKey(i)];
     }
-    [self.view setNeedsLayout];
+    for (NSString *key in @[SizeKey, BombSizeKey, DetonateSizeKey]) {
+        [defaults removeObjectForKey:key];
+    }
+    [self refreshControlPreferences];
 }
 
 - (CGFloat)controlSize:(NSInteger)index
@@ -1150,6 +1162,12 @@ static NSString *PositionKey(NSInteger index)
         [NSUserDefaults.standardUserDefaults setObject:password forKey:ProgressPasswordKey];
         [self updatePause];
     }
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
+{
+    [self releaseKeys];
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 }
 
 - (void)viewDidLayoutSubviews

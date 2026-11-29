@@ -15,6 +15,24 @@ int main(void)
     assert(DynaDirectionForOffset((DynaPoint){20, 22}, 12, 1, DynaRight) == DynaRight);
     assert(DynaDirectionForOffset((DynaPoint){20, 27}, 12, 1, DynaRight) == DynaDown);
 
+    DynaStickState stick = {0};
+    assert(DynaStickBegin(&stick, 1, (DynaPoint){125, 170}));
+    assert(stick.touch == 1 && stick.origin.x == 125 && stick.origin.y == 170);
+    DynaPoint offset = DynaStickMove(&stick, (DynaPoint){125, 170}, 12, 1);
+    assert(offset.x == 0 && offset.y == 0 && stick.direction == DynaNeutral);
+    assert(!DynaStickBegin(&stick, 2, (DynaPoint){700, 190}));
+    assert(!DynaStickEnd(&stick, 2));
+    assert(stick.touch == 1 && stick.origin.x == 125 && stick.origin.y == 170);
+    offset = DynaStickMove(&stick, (DynaPoint){690, 179}, 12, 1);
+    assert(offset.x == 565 && stick.direction == DynaRight);
+    DynaStickMove(&stick, (DynaPoint){-50, 150}, 12, 1);
+    assert(stick.direction == DynaLeft);
+    assert(DynaStickEnd(&stick, 1));
+    assert(stick.touch == 0 && stick.direction == DynaNeutral);
+    assert(DynaStickBegin(&stick, 3, (DynaPoint){30, 40}));
+    assert(stick.origin.x == 30 && stick.origin.y == 40);
+    assert(DynaStickEnd(&stick, 3));
+
     DynaPoint far = {300, 400};
     DynaPoint visual = DynaLimitOffset(far, 32);
     assert(fabs(hypot(visual.x, visual.y) - 32) < 0.0001);
@@ -36,5 +54,5 @@ int main(void)
     DynaPoint mirroredInsets = DynaControlCenter((DynaPoint){0.5, 0.5}, 840, 390, 38);
     assert(mirroredInsets.x == 420 && mirroredInsets.y == 195);
 
-    puts("Directional dead zone, hysteresis, reversals, travel, display and control geometry passed.");
+    puts("Touch ownership, origin, release, dead zone, direction, travel and layout passed.");
 }
