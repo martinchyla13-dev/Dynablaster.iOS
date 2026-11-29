@@ -1,23 +1,23 @@
-dospad
-======
+# Dyna Blaster pro iPhone
 
-dosbox port for iOS, aka iDOS, based on dosbox v0.74-3 and SDL1.2.
+Nativní aplikace pro iPhone s iOS 15 a novějším spouští původní DOS verzi Dyna Blaster v portu iDOS založeném na DOSBoxu 0.74-3. Grafiku, hudbu i herní pravidla zajišťují vaše původní herní soubory. DOSBox používá interpretační jádro a po importu hra běží offline.
 
-This is an all-in-one project, so the build process is just one simple click in xcode.
+## Import a hraní
 
-The Documents folder within app sandbox is automatically mounted as disk c. You can access this folder either on "Files app -> On My iPad/iPhone".
-On macOS catalina, you can find it in "Finder->Locations->Your iDevice->Files" tab.
+1. V aplikaci Soubory připravte rozbalenou složku DOS verze hry. Soubor `DYNA.EXE` musí být přímo v ní, společně s ostatními soubory vaší kopie hry.
+2. Otevřete aplikaci, vyberte **Importovat složku hry** a označte připravenou složku. Aplikace vytvoří vlastní lokální kopii.
+3. Klepněte na **Hrát**. Na šířku se vlevo zobrazí směrové šipky a vpravo tlačítka **Bomba** (mezerník) a **Odpálit** (Alt). Tlačítka ↵ a Esc slouží k ovládání nabídek.
+4. **Pauza** zastaví emulaci i zvuk. Emulace se pozastaví také při přepnutí do jiné aplikace.
+5. Kód zobrazený hrou můžete uložit přes **Heslo**. Až budete chtít pokračovat, otevřete ve hře položku **PASSWORD**, klepněte na **Heslo → Zadat do hry** a potvrďte pomocí ↵ podle nabídky hry. Dodávaný DOSBox neumí ukládat celý stav rozehrané úrovně.
 
-## iDOS Package
+## Sestavení a instalace
 
-You can launch iDOS by tapping on an *.idos package.
-The package is actually a folder, and will be mounted as disk c.
-The package should include a dospad.cfg with all dosbox settings.
+GitHub Actions spouští workflow **iOS IPA** na macOS. Po úspěšném běhu stáhněte artefakt **DynaBlaster-AltStore-Classic**, rozbalte jej a vyberte `DynaBlaster.ipa` v AltStore Classic přes **My Apps → +**. IPA je určeno k podepsání a instalaci pomocí AltStore Classic a AltServeru. Instalace a obnova podpisu mají vlastní požadavky AltStore. Po instalaci a importu souborů samotná hra síť nepotřebuje.
 
-If the package contains a `cover.png` or `scrnshot.png`, it will be used to generate thumbnails for Files app.
+Při lokálním sestavení otevřete `dospad.xcodeproj`, zvolte schéma **iDOS** a cílové zařízení iPhone.
 
-## License
+## Licence
 
-All the source code is released under GPLv2. See `LICENSE`.
+Zdrojový kód projektu vychází z DOSPadu/iDOS a DOSBoxu. Informace o GPLv2 jsou v [LICENSE](LICENSE), původní oznámení v [Resources/COPYRIGHT.TXT](Resources/COPYRIGHT.TXT) a licence SDL v [SDL/COPYING](SDL/COPYING).
 
-All assets, including images and audios, are copyrighted and provided for your personal use only. Do not redistribute without a written permission.
+Původní obrázky a zvuky uživatelského rozhraní iDOS v repozitáři jsou chráněné autorským právem a určené pro osobní použití. K jejich redistribuci je potřeba písemné povolení. Sestavená aplikace používá ovládací prvky UIKit. Herní soubory Dyna Blaster dodává uživatel ze své oprávněné kopie.

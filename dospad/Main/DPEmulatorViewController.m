@@ -15,1308 +15,467 @@
  *  along with this program; if not, write to the Free Software
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
-#import <UIKit/UIKit.h>
 #import "DPEmulatorViewController.h"
-#import "Common.h"
-#import "DPAppDelegate.h"
-#import "ColorTheme.h"
-#import "DPTheme.h"
-#import "DPGamepad.h"
-#import "DPGamepadButtonEditor.h"
-#import "DPThumbView.h"
-#import "UIViewController+Alert.h"
-#import "MfiGamepadManager.h"
-#import "MfiGamepadMapperView.h"
-#import "DPMouseManager.h"
-#import "DPKeyboardManager.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-typedef NS_ENUM(NSInteger, DPFloatingInputType) {
-	TAG_INPUT_MIN = 1000,
-	TAG_INPUT_KEYBOARD,
-	TAG_INPUT_MOUSE_BUTTONS,
-	TAG_INPUT_GAMEPAD,
-	TAG_INPUT_JOYSTICK,
-	TAG_INPUT_NUMPAD,
-	TAG_INPUT_PIANO_KEYBOARD,
-	TAG_INPUT_MAX
-};
+static NSString * const ProgressPasswordKey = @"DynaBlaster.ProgressPassword";
 
-static struct {
-	int type;
-	const char *onImageName;
-	const char *offImageName;
-} toggleButtonInfo [] = {
-	{TAG_INPUT_KEYBOARD,       "modekeyon.png",          "modekeyoff.png"    },
-	{TAG_INPUT_MOUSE_BUTTONS,  "mouseon.png",            "mouseoff.png"      },
-	{TAG_INPUT_GAMEPAD,        "modegamepadpressed.png", "modegamepad.png"   },
-	{TAG_INPUT_JOYSTICK,       "modejoypressed.png",     "modejoy.png"       },
-	{TAG_INPUT_NUMPAD,         "modenumpadpressed.png",  "modenumpad.png"    },
-	{TAG_INPUT_PIANO_KEYBOARD, "modepianopressed.png",   "modepiano.png"     },
-};
-#define NUM_BUTTON_INFO (sizeof(toggleButtonInfo)/sizeof(toggleButtonInfo[0]))
-
-@interface DPEmulatorViewController ()
-<
-	SDL_uikitopenglview_delegate,
-	MouseHoldDelegate,
-	KeyDelegate,
-	UIAlertViewDelegate,
-	DOSPadEmulatorDelegate,
-	UIDocumentPickerDelegate,
-	DPGamepadDelegate,
-    DPMouseManagerDelegate,
-    DPKeyboardManagerDelegate,
-	MfiGamepadManagerDelegate,
-	MfiGamepadMapperDelegate
->
-{
-	MfiGamepadConfiguration *_mfiConfig;
-	MfiGamepadManager *_mfiManager;
-	MfiGamepadMapperView *_mfiMapper;
-
-	// Only used in portrait mode
-	UIView *_rootContainer;
-	DPTheme *_currentTheme;
-	DPThemeScene *_currentScene;
-	
-    UILabel *labCycles;
-    UILabel *labCycles2;
-    FrameskipIndicator *fsIndicator;
-    FrameskipIndicator *fsIndicator2;
-	
-    FloatPanel *fullscreenPanel;
-    
-    BOOL _prefersPointerLocked;
-    BOOL shouldShrinkScreen;
-    CGRect _screenRect; // portraint only?
-    
-    HoldIndicator *holdIndicator;
-    KeyboardView *kbd;
-    KeyboardView *numpad;
-    PianoKeyboard *piano;
-}
-
-@property (strong) DPGamepadConfiguration *gamepadConfig;
+@interface DPEmulatorViewController () <UIDocumentPickerDelegate, DOSPadEmulatorDelegate,
+    SDL_uikitopenglview_delegate>
 @end
 
-@implementation DPEmulatorViewController
-@synthesize screenView;
-
-- (void)dealloc
-{
-	[[NSNotificationCenter defaultCenter] removeObserver:self];
-}
-
-- (UILabel*)cyclesLabel:(CGRect)frame
-{
-	if (labCycles) {
-		labCycles.frame = frame;
-		return labCycles;
-	}
-    labCycles = [[UILabel alloc] initWithFrame:frame];
-    labCycles.backgroundColor = [UIColor clearColor];
-    labCycles.textColor=[UIColor colorWithRed:74/255.0 green:1 blue:55/255.0 alpha:1];
-    labCycles.font=[UIFont fontWithName:@"DBLCDTempBlack" size:frame.size.height*.6];
-    labCycles.text=[self currentCycles];
-    labCycles.textAlignment = NSTextAlignmentCenter;
-    //labCycles.baselineAdjustment=UIBaselineAdjustmentAlignCenters;
-    return labCycles;
-}
-
-- (UIView*)findInputView:(NSInteger)tag
-{
-	for (UIView *v in _rootContainer.subviews)
-	{
-		if (v.tag == tag)
-			return v;
-	}
-	return nil;
-}
-
-- (void)toggleInput:(id)sender
-{
-    UIButton *btn = (UIButton*)sender;
-    
-    if ([self removeFloatingInput:btn.tag] == NO) {
-		[self createFloatingInput:btn.tag];
-	}
-}
-
-// Return YES if floating input of type exists
-- (BOOL)removeFloatingInput:(DPFloatingInputType)type
-{
-    UIView *v = [self findInputView:type];
-    if (v) {
-    	[v removeFromSuperview];
-	    [self refreshFullscreenPanel];
-    	return YES;
-	}
-	return NO;
-}
-
-- (void)createFloatingInput:(DPFloatingInputType)type
-{
-	for (UIView *v in _rootContainer.subviews)
-	{
-		if (v.tag > TAG_INPUT_MIN && v.tag < TAG_INPUT_MAX)
-			[v removeFromSuperview];
-	}
-	
-	switch (type) {
-	case TAG_INPUT_NUMPAD:
-		[self createNumpad];
-		break;
-	case TAG_INPUT_KEYBOARD:
-		[self createPCKeyboard];
-		break;
-	case TAG_INPUT_PIANO_KEYBOARD:
-		[self createPianoKeyboard];
-		break;
-	case TAG_INPUT_GAMEPAD:
-		[self createGamepad];
-		break;
-	case TAG_INPUT_JOYSTICK:
-		[self createJoystick];
-		break;
-	case TAG_INPUT_MOUSE_BUTTONS:
-		[self createMouseButtons];
-		break;
-	default:
-		break;
-	}
-
-    [self refreshFullscreenPanel];
-}
-
-
-- (BOOL)allowsInput:(DPFloatingInputType)type
-{
-	switch (type) {
-		case TAG_INPUT_JOYSTICK:
-			return DEFS_GET_BOOL(kJoystickEnabled);
-		case TAG_INPUT_NUMPAD:
-			return DEFS_GET_BOOL(kNumpadEnabled);
-		case TAG_INPUT_PIANO_KEYBOARD:
-			return NO;
-		default:
-			return YES;
-	}
-}
-
-- (void)refreshFullscreenPanel
-{
-    NSMutableArray *items = [NSMutableArray arrayWithCapacity:16];
-    
-    UIImageView *cpuWindow = [[UIImageView alloc] initWithFrame:CGRectMake(0,0,48,24)];
-    cpuWindow.image = [UIImage imageNamed:@"cpuwindow.png"];
-    
-    if (labCycles2 == nil)
-    {
-        labCycles2 = [[UILabel alloc] initWithFrame:CGRectMake(1,8,43,12)];
-        labCycles2.backgroundColor = [UIColor clearColor];
-        labCycles2.textColor=[UIColor colorWithRed:74/255.0 green:1 blue:55/255.0 alpha:1];
-        labCycles2.font=[UIFont fontWithName:@"DBLCDTempBlack" size:12];
-        labCycles2.text=[self currentCycles];
-        labCycles2.textAlignment= NSTextAlignmentCenter;
-        labCycles2.baselineAdjustment=UIBaselineAdjustmentAlignCenters;
-        fsIndicator2 = [FrameskipIndicator alloc];
-        fsIndicator2 = [fsIndicator2 initWithFrame:CGRectMake(labCycles2.frame.size.width-8,2,4,labCycles2.frame.size.height-4)
-                                             style:FrameskipIndicatorStyleVertical];
-        fsIndicator2.count = [self currentFrameskip];
-        [labCycles2 addSubview:fsIndicator2];
-    }
-    [cpuWindow addSubview:labCycles2];
-    [items addObject:cpuWindow];
-
-    for (int i = 0; i < NUM_BUTTON_INFO; i++) {
-		if ([self allowsInput:toggleButtonInfo[i].type]) {
-            UIButton *btn = [[UIButton alloc] initWithFrame:CGRectMake(0,0,48,24)];
-            NSString *on = [NSString stringWithUTF8String:toggleButtonInfo[i].onImageName];
-            NSString *off = [NSString stringWithUTF8String:toggleButtonInfo[i].offImageName];
-            BOOL active = [self findInputView:toggleButtonInfo[i].type] != nil;
-            [btn setImage:[UIImage imageNamed:active?on:off] forState:UIControlStateNormal];
-            [btn setImage:[UIImage imageNamed:on] forState:UIControlStateHighlighted];
-            [btn setTag:toggleButtonInfo[i].type];
-            [btn addTarget:self action:@selector(toggleInput:) forControlEvents:UIControlEventTouchUpInside];
-            [items addObject:btn];
-        }
-    }
-        
-    UIButton *btnOption = [[UIButton alloc] initWithFrame:CGRectMake(380,0,48,24)];
-    [btnOption setImage:[UIImage imageNamed:@"options.png"] forState:UIControlStateNormal];
-    [btnOption addTarget:self action:@selector(showOption:) forControlEvents:UIControlEventTouchUpInside];
-    [items addObject:btnOption];
-    
-    UIButton *btnRemap = [[UIButton alloc] initWithFrame:CGRectMake(340,0,20,24)];
-    [btnRemap setImage:[UIImage imageNamed:@"ic_bluetooth_white_18pt"] forState:UIControlStateNormal];
-    [btnRemap addTarget:self action:@selector(openMfiMapper:) forControlEvents:UIControlEventTouchUpInside];
-    [items addObject:btnRemap];
-    
-    [fullscreenPanel setItems:items];
-}
-
--(void)updateFrameskip:(NSNumber*)skip
-{
-    fsIndicator.count=[skip intValue];
-    fsIndicator2.count=[skip intValue];
-    if (_currentScene && !_currentScene.isPortrait)
-    {
-        [fullscreenPanel showContent];
-    }
-}
-
--(void)updateCpuCycles:(NSString*)title
-{
-    labCycles.text=title;
-    labCycles2.text=title;
-    if (_currentScene && !_currentScene.isPortrait)
-    {
-        [fullscreenPanel showContent];    
-    }
-}
-
-
--(void)updateAlpha
-{
-    float a = [DPSettings shared].floatAlpha;
-    for (UIView *v in _rootContainer.subviews)
-    {
-    	if (v.tag > TAG_INPUT_MIN && v.tag < TAG_INPUT_MAX)
-    	{
-    		v.alpha = a;
-		}
-	}
-}
-
-- (void)createMouseButtons
-{
-    CGFloat vw = _rootContainer.bounds.size.width;
-    CGFloat vh = _rootContainer.bounds.size.height;
-	UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, vh-40, 200, 40)];
-    // Transparency
-    container.tag = TAG_INPUT_MOUSE_BUTTONS;
-    container.alpha = [DPSettings shared].floatAlpha;
-	[_rootContainer addSubview:container];
-	
-	// Add movable control
-	DPThumbView *thumbView = [[DPThumbView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
-	thumbView.text = @"☰";
-	[container addSubview:thumbView];
-	
-    // Left Mouse Button
-    UIButton *btnMouseLeft = [[UIButton alloc] initWithFrame:CGRectMake(40,0,80,40)];
-	[btnMouseLeft setImage:[_currentScene getImage:@"assets/mouse-button-left.png"] forState:UIControlStateNormal];
-	[btnMouseLeft setImage:[_currentScene getImage:@"assets/mouse-button-left-pressed.png"] forState:UIControlStateHighlighted];
-    [btnMouseLeft addTarget:self
-                    action:@selector(onMouseLeftDown)
-          forControlEvents:UIControlEventTouchDown];
-    [btnMouseLeft addTarget:self
-                    action:@selector(onMouseLeftUp)
-          forControlEvents:UIControlEventTouchUpInside];
-    [container addSubview:btnMouseLeft];
-    
-    // Right Mouse Button
-    UIButton *btnMouseRight = [[UIButton alloc] initWithFrame:CGRectMake(120,0,80,40)];
-	[btnMouseRight setImage:[_currentScene getImage:@"assets/mouse-button-right.png"] forState:UIControlStateNormal];
-	[btnMouseRight setImage:[_currentScene getImage:@"assets/mouse-button-right-pressed.png"]
-		forState:UIControlStateHighlighted];
-	[btnMouseRight addTarget:self
-                     action:@selector(onMouseRightDown)
-           forControlEvents:UIControlEventTouchDown];
-    [btnMouseRight addTarget:self
-                    action:@selector(onMouseRightUp)
-          forControlEvents:UIControlEventTouchUpInside];
-	[container addSubview:btnMouseRight];
-}
-
-
-- (void)createNumpad
-{
-	KeyboardView *numpad = [[KeyboardView alloc] initWithFrame:CGRectMake(_rootContainer.bounds.size.width-160,120,160,200)
-	layout:@"kpad4x5"];
-	numpad.alpha = [DPSettings shared].floatAlpha;
-	numpad.tag = TAG_INPUT_NUMPAD;
-	[_rootContainer addSubview:numpad];
-	
-	CGPoint ptOld = numpad.center;
-	numpad.center = CGPointMake(ptOld.x, ptOld.y+numpad.frame.size.height);
-	[UIView beginAnimations:nil context:NULL];
-	numpad.center = ptOld;
-	[UIView commitAnimations];
-}
-
-
-- (void)createPCKeyboard
-{
-	const CGFloat keyboardHeight = ISIPAD() ? 250 : 175;
-	CGRect rect = CGRectMake(0,
-		_rootContainer.bounds.size.height-keyboardHeight,
-		_rootContainer.bounds.size.width,
-		keyboardHeight);
-	kbd = [[KeyboardView alloc] initWithFrame:rect
-			layout:(NSString*)[_currentScene getAttribute:@"keyboard"]];
-	kbd.alpha = [DPSettings shared].floatAlpha;
-	[_rootContainer addSubview:kbd];
-	kbd.tag = TAG_INPUT_KEYBOARD;
-}
-
-- (DPGamepad*)createGamepadHelper
-{
-	DPThemeScene *scn = [_currentTheme findSceneByName:(NSString*)[_currentScene getAttribute:@"gamepad"]];
-	CGFloat height = 240;
-	if (ISIPAD()) {
-		height = _rootContainer.bounds.size.width*0.3;
-	}
-	CGRect rect = CGRectMake(0, CGRectGetMaxY(_rootContainer.bounds)-height,
-		_rootContainer.bounds.size.width, height);
-	
-	DPGamepad *gamepad = [[DPGamepad alloc] initWithFrame:rect scene:scn];
-	[_rootContainer addSubview:gamepad];
-	if (_gamepadConfig) {
-		[gamepad applyConfiguration:_gamepadConfig];
-	}
-	gamepad.gamepadDelegate = self;
-	return gamepad;
-}
-
-- (void)createJoystick
-{
-	DPGamepad *gamepad = [self createGamepadHelper];
-	gamepad.tag = TAG_INPUT_JOYSTICK;
-	gamepad.alpha = [DPSettings shared].floatAlpha;
-	gamepad.stickMode = YES;
-}
-
-- (void)createGamepad
-{
-	DPGamepad *gamepad = [self createGamepadHelper];
-	gamepad.alpha = [DPSettings shared].floatAlpha;
-	gamepad.tag = TAG_INPUT_GAMEPAD;
-}
-
-
-
--(void)updateScreen
-{
-	CGRect viewRect = _rootContainer.bounds;
-	if (_currentScene.isPortrait)
-	{
-		[self fillScreen:_screenRect];
-	}
-	else
-	{
-		if (shouldShrinkScreen)
-		{
-			if (ISIPAD()) {
-				viewRect.size.height -= 250;
-				[self putScreen:viewRect scaleMode:[DPSettings shared].screenScaleMode];
-			} else {
-				[self putScreen:viewRect scaleMode:DPScreenScaleModeAspectFit4x3];
-			}
-		}
-		else
-		{
-			[self putScreen:viewRect scaleMode:[DPSettings shared].screenScaleMode];
-		}
-	}
-}
-
-- (void)toggleScreenSize
-{
-    shouldShrinkScreen = !shouldShrinkScreen;
-    [self updateScreen];
-}
-
-// iPhone have many different sizes, but only 3 aspect ratios:
-// - 4:3   Original up to iPhone 4S
-// - 16:9  iPhone 5 & 6
-// - 20:9  iPhone X
-- (DPThemeScene*)findSceneForSize:(CGSize)size
-{
-	CGFloat aspectRatio = size.width / size.height;
-	
-	if (size.width < size.height)
-	{
-		if (aspectRatio < 0.52)
-		{
-			// iPhone Max
-			return [_currentTheme findSceneByName:@"iphone-portrait-tall"];
-		}
-		else if (aspectRatio < 0.6)
-		{
-			// iPhone 5,6
-			return [_currentTheme findSceneByName:@"iphone-portrait-medium"];
-		}
-		else
-		{
-			if (size.width >= 768 || ISIPAD()) {
-				return [_currentTheme findSceneByName:@"ipad-portrait"];
-			} else {
-				// iPhone 4S
-				return [_currentTheme findSceneByName:@"iphone-portrait-small"];
-			}
-		}
-	}
-	else
-	{
-		if (ISIPAD()) {
-			return [_currentTheme findSceneByName:@"ipad-landscape"];
-		}
-		if (size.width <= 480) { // iPhone 4S
-			return [_currentTheme findSceneByName:@"iphone-landscape-short"];
-		} else if (aspectRatio < 1.5) {
-			return [_currentTheme findSceneByName:@"iphone-landscape-short"];
-		} else if (aspectRatio < 1.92 ) {
-			return [_currentTheme findSceneByName:@"iphone-landscape-medium"];
-		} else {
-			return [_currentTheme findSceneByName:@"iphone-landscape-long"];
-		}
-	}
-}
-
-- (UIView*)createSceneView:(DPThemeScene*)scene frame:(CGRect)rootRect
-{
-	CGFloat scaleX = rootRect.size.width / scene.size.width;
-	CGFloat scaleY = rootRect.size.height / scene.size.height;
-
-	UIImageView *sceneContainer = [[UIImageView alloc] initWithFrame:rootRect];
-	sceneContainer.userInteractionEnabled = YES;
-	if (scene.backgroundImageURL)
-		sceneContainer.image = [UIImage imageWithContentsOfFile:scene.backgroundImageURL.path];
-	for (NSDictionary *x in scene.nodes)
-	{
-		CGRect frame = CGRectZero;
-		if (x[@"frame"]) {
-			NSArray *t = x[@"frame"];
-			frame.origin.x    = [t[0] floatValue] * scaleX;
-			frame.origin.y    = [t[1] floatValue] * scaleY;
-			frame.size.width  = [t[2] floatValue] * scaleX;
-			frame.size.height = [t[3] floatValue] * scaleY;
-		}
-		NSString *type = x[@"type"];
-		BOOL hidden = [x[@"hidden"] boolValue];
-		if ([type isEqualToString:@"screen"])
-		{
-			[sceneContainer addSubview:self.screenView];
-			_screenRect = frame;
-		}
-		else if ([type isEqualToString:@"cycles-label"])
-		{
-			[sceneContainer addSubview:[self cyclesLabel:frame]];
-		}
-		else if ([type isEqualToString:@"keyboard"])
-		{
-			KeyboardView* kv;
-			kv = [[KeyboardView alloc] initWithFrame:frame layout:x[@"layout"]];
-			kv.hidden = hidden;
-			[sceneContainer addSubview:kv];
-		}
-		else if ([type isEqualToString:@"gamepad"])
-		{
-			NSString *sceneName = x[@"scene"];
-			if (!sceneName) sceneName = @"gamepad";
-			DPThemeScene *scn = [_currentTheme findSceneByName:sceneName];
-			DPGamepad *gamepad = [[DPGamepad alloc] initWithFrame:frame scene:scn];
-			gamepad.gamepadDelegate = self;
-			gamepad.hidden = hidden;
-			if (_gamepadConfig) {
-				[gamepad applyConfiguration:_gamepadConfig];
-			}
-			[sceneContainer addSubview:gamepad];
-		}
-		else if ([type isEqualToString:@"landbar"])
-		{
-			// FIXME: A dirty fix, FloatPanel has certain sizing requirements
-			// Ignore the frame settings
-			CGSize barSize = ISIPAD() ? CGSizeMake(700, 47): CGSizeMake(480, 32);
-			frame = CGRectMake((rootRect.size.width-barSize.width)/2, 0, barSize.width, barSize.height);
-			UIButton *btnExitFS;
-			
-			fullscreenPanel = [[FloatPanel alloc] initWithFrame:frame];
-			if (ISIPAD()) {
-				btnExitFS = [[UIButton alloc] initWithFrame:CGRectMake(0,0,72,36)];
-			    btnExitFS.center=CGPointMake(63, 18);
-			    [btnExitFS setImage:[UIImage imageNamed:@"exitfull~ipad"] forState:UIControlStateNormal];
-			} else {
-				btnExitFS = [[UIButton alloc] initWithFrame:CGRectMake(0,0,48,24)];
-				btnExitFS.center=CGPointMake(44, 13);
-				[btnExitFS setImage:[UIImage imageNamed:@"exitfull.png"] forState:UIControlStateNormal];
-			}
-			
-			[btnExitFS addTarget:self action:@selector(toggleScreenSize) forControlEvents:UIControlEventTouchUpInside];
-			[fullscreenPanel.contentView addSubview:btnExitFS];
-			[sceneContainer addSubview:fullscreenPanel];
-			[self refreshFullscreenPanel];
-			[fullscreenPanel showContent];
-		}
-		else if ([type isEqualToString:@"image"])
-		{
-			UIImageView *iv = [[UIImageView alloc] initWithFrame:frame];
-			if (x[@"bgcolor"]) {
-				iv.backgroundColor = [UIColor hexColor:x[@"bgcolor"]];
-			}
-			if (x[@"bg"]) {
-				iv.image = [scene getImage:x[@"bg"]];
-			}
-			[sceneContainer addSubview:iv];
-		}
-		else if ([type isEqualToString:@"button"])
-		{
-			UIButton *btn = [[UIButton alloc] initWithFrame:frame];
-			[btn setImage:[scene getImage:x[@"bg"]]
-				forState:UIControlStateNormal];
-			[btn setImage:[scene getImage:x[@"bg-pressed"]]
-				forState:UIControlStateHighlighted];
-			[self registerButton:btn name:x[@"id"]];
-			[sceneContainer addSubview:btn];
-		}
-	}
-	return sceneContainer;
-
-}
-
-- (void)viewWillLayoutSubviews
-{
-	CGRect viewRect = [self safeRootRect];
-	//CGRect viewRect = CGRectMake(0,0,480,320);
-	NSLog(@"viewWillLayoutSubviews: %@", @(viewRect));
-	[super viewWillLayoutSubviews];
-	DPThemeScene *scene = [self findSceneForSize:viewRect.size];
-	NSAssert(scene != nil, @"No scene for %@", @(viewRect));
-	_currentScene = scene;
-		
-	if (_currentScene == scene && _rootContainer &&
-		CGRectEqualToRect(_rootContainer.bounds, viewRect))
-	{
-		// No change
-		return;
-	}
-	if (_rootContainer) {
-		NSLog(@"Recreate scene %@ %@, origin=%@", scene.name, @(viewRect), @(_rootContainer.bounds));
-		[_rootContainer removeFromSuperview];
-	}
-	_rootContainer = [self createSceneView:_currentScene frame:viewRect];
-	[self.view addSubview:_rootContainer];
-	[self updateScreen];
-}
-
-// Portrait mode only
-- (DPGamepad*)findGamepad
-{
-	for (UIView *v in _rootContainer.subviews) {
-		if ([v isKindOfClass:DPGamepad.class])
-			return (DPGamepad*)v;
-	}
-	return nil;
-}
-
-// Portrait mode only
-- (KeyboardView*)findKeyboard
-{
-	for (UIView *v in _rootContainer.subviews) {
-		if ([v isKindOfClass:KeyboardView.class])
-			return (KeyboardView*)v;
-	}
-	return nil;
-}
-
-- (void)toggleGamepad:(UIButton*)btn
-{
-	DPGamepad *gamepad = [self findGamepad];
-	KeyboardView *kv = [self findKeyboard];
-	if (gamepad.isHidden) {
-		gamepad.hidden = NO;
-		kv.hidden = YES;
-	} else {
-		gamepad.hidden = YES;
-		kv.hidden = NO;
-	}
-}
-
-- (void)registerButton:(UIButton*)btn name:(NSString*)name
-{
-	if ([name isEqualToString:@"power"])
-	{
-		[btn addTarget:self action:@selector(showOption:) forControlEvents:UIControlEventTouchUpInside];
-	}
-	else if ([name isEqualToString:@"gamepad-toggle"])
-	{
-		[btn addTarget:self action:@selector(toggleGamepad:) forControlEvents:UIControlEventTouchUpInside];
-	}
-	else if ([name isEqualToString:@"floppy"])
-	{
-		[btn addTarget:self action:@selector(mountDrive:) forControlEvents:UIControlEventTouchUpInside];
-	}
-	else if ([name isEqualToString:@"cdrom"])
-	{
-		[btn addTarget:self action:@selector(mountCDDrive:) forControlEvents:UIControlEventTouchUpInside];
-	}
-	else if ([name isEqualToString:@"mouse-right"])
-	{
-        [btn addTarget:self
-                         action:@selector(onMouseRightDown)
-               forControlEvents:UIControlEventTouchDown];
-        [btn addTarget:self
-                        action:@selector(onMouseRightUp)
-              forControlEvents:UIControlEventTouchUpInside];
-	}
-	else if ([name isEqualToString:@"mouse-left"])
-	{
-        [btn addTarget:self
-                    action:@selector(onMouseLeftDown)
-          forControlEvents:UIControlEventTouchDown];
-        [btn addTarget:self
-                    action:@selector(onMouseLeftUp)
-          forControlEvents:UIControlEventTouchUpInside];
-	}
-}
-
-- (void)mountDrive:(id)sender
-{
-	NSMutableArray *actions = [NSMutableArray array];
-	
-	[actions addObject:[UIAlertAction
-		actionWithTitle:@"Folder"
-		style:UIAlertActionStyleDefault
-		handler:^(UIAlertAction * _Nonnull action) {
-			[self openDriveMountPicker:DriveMount_Folder];
-		}]];
-		
-	[actions addObject:[UIAlertAction
-		actionWithTitle:@"iDOS Packages"
-		style:UIAlertActionStyleDefault
-		handler:^(UIAlertAction * _Nonnull action) {
-			[self openDriveMountPicker:DriveMount_Packages];
-		}]];
-		
-	[actions addObject:[UIAlertAction
-		actionWithTitle:@"Disk images"
-		style:UIAlertActionStyleDefault
-		handler:^(UIAlertAction * _Nonnull action) {
-			[self openDriveMountPicker:DriveMount_DiskImage];
-		}]];
-
-	// iPad has a dedicated CDROM drive button for this
-	if (!ISIPAD())
-	{
-		[actions addObject:[UIAlertAction
-			actionWithTitle:@"CD Images"
-			style:UIAlertActionStyleDefault
-			handler:^(UIAlertAction * _Nonnull action) {
-				[self openDriveMountPicker:DriveMount_CDImage];
-			}]];
-	}
-	
-	[self alert:@"Mount as drive" message:@"Choose an option"
-		actions:actions
-		source:sender];
-}
-
-- (void)mountCDDrive:(id)sender
-{
-	[self openDriveMountPicker:DriveMount_CDImage];
+@implementation DPEmulatorViewController {
+    UIStackView *_home;
+    UILabel *_status;
+    UIButton *_importButton;
+    UIButton *_playButton;
+    UIView *_controls;
+    UIView *_directions;
+    UIView *_actions;
+    UIButton *_pauseButton;
+    UIButton *_passwordButton;
+    NSArray<UIButton *> *_dosButtons;
+    NSMutableSet<NSNumber *> *_heldKeys;
+    BOOL _running;
+    BOOL _importing;
+    BOOL _paused;
+    BOOL _editingPassword;
+    BOOL _applicationActive;
 }
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.screenView = [[DPScreenView alloc] initWithDefaultSize];
-    self.screenView.delegate=self;
-    self.screenView.mouseHoldDelegate=self;
+    self.screenView.delegate = self;
+    self.screenView.userInteractionEnabled = NO;
+    self.screenView.hidden = YES;
     [self.view addSubview:self.screenView];
-    [[DOSPadEmulator sharedInstance] setDelegate:self];
 
-    holdIndicator = [[HoldIndicator alloc] initWithFrame:CGRectMake(0,0,100,100)];
-    holdIndicator.alpha = 0;
-    //holdIndicator.transform = CGAffineTransformMakeScale(1.5, 1.5);
-    [self.view addSubview:holdIndicator];
-    
-    NSURL *url = [[NSBundle mainBundle].resourceURL URLByAppendingPathComponent:@"default.idostheme"];
-    _currentTheme = [[DPTheme alloc] initWithURL:url];
-    self.view.backgroundColor = _currentTheme.backgroundColor;
-
-	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(didSettingsChanged:) name:DPFSettingsChangedNotification object:nil];
+    _applicationActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    _heldKeys = [NSMutableSet set];
+    [self configureHome];
+    [self configureControls];
+    [self refreshHome];
 }
 
-- (void)didSettingsChanged:(NSNotification*)note
+- (UIButton *)buttonWithTitle:(NSString *)title action:(SEL)action
 {
-    // May be called in background thread
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self updateScreen];
-    });
-}
-
-// MARK: DPGamepadDelegate
-
-- (void)gamepad:(DPGamepad*)gamepad buttonIndex:(DPGamepadButtonIndex)buttonIndex pressed:(BOOL)pressed
-{
-	//NSLog(@"gamepad %@ %@", [DPGamepad buttonIdForIndex:buttonIndex], pressed?@"DOWN":@"UP");
-	
-	if (gamepad.editing)
-	{
-		if (!pressed) {
-			DPGamepadButtonEditor *ed = [[DPGamepadButtonEditor alloc] init];
-			ed.buttonIndex = buttonIndex;
-			ed.gamepadConfig = _gamepadConfig;
-			ed.title = [DPGamepad buttonIdForIndex:buttonIndex].uppercaseString;
-			ed.completionHandler = ^{
-				[gamepad applyConfiguration:_gamepadConfig];
-			};
-			UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:ed];
-			nav.modalPresentationStyle = UIModalPresentationFormSheet;
-			[self presentViewController:nav animated:YES completion:nil];
-		}
-		return;
-	}
-	
-	if (gamepad.stickMode) {
-		if (buttonIndex == DP_GAMEPAD_BUTTON_A) {
-			[[DOSPadEmulator sharedInstance] joystickButton:0
-				pressed:pressed joystickIndex:0];
-			return;
-		} else if (buttonIndex == DP_GAMEPAD_BUTTON_X) {
-			[[DOSPadEmulator sharedInstance] joystickButton:1
-				pressed:pressed joystickIndex:0];
-			return;
-		}
-	}
-	
-	DPKeyBinding *keyBinding = [_gamepadConfig bindingForButton:buttonIndex];
-	if (keyBinding) {
-		if (keyBinding.text) {
-			if (!pressed) {
-				[[DOSPadEmulator sharedInstance] sendText:keyBinding.text];
-			}
-		} else if (keyBinding.index > 0) {
-			[[DOSPadEmulator sharedInstance] sendKey:keyBinding.index pressed:pressed];
-		}
-	}
-}
-
-- (void)gamepad:(DPGamepad*)gamepad didJoystickMoveWithX:(float)x y:(float)y
-{
-	//NSLog(@"gamepad joy %f %f", x, y);
-	[[DOSPadEmulator sharedInstance] updateJoystick:0 x:x y:y];
-}
-
-// MARK: opengles view delegate
-// Screen Resize
--(void)onResize:(CGSize)sizeNew
-{
-    self.screenView.bounds = CGRectMake(0, 0, sizeNew.width, sizeNew.height);
-    [self updateScreen];
-}
-
-// scale the screen view to fill the available rect,
-// and keep it at 4:3 unless it's a wide screen (16:10).
-// Return the occupied rect.
-- (CGRect)putScreen:(CGRect)availRect scaleMode:(DPScreenScaleMode)scaleMode
-{
-	CGFloat cx = CGRectGetMidX(availRect);
-	CGFloat cy = CGRectGetMidY(availRect);
-	CGFloat w = availRect.size.width;
-	CGFloat h = availRect.size.height;
-    CGFloat sw = self.screenView.bounds.size.width;
-    CGFloat sh = self.screenView.bounds.size.height;
-
-	switch (scaleMode) {
-		case DPScreenScaleModeAspectFit4x3:
-			if (h * 4 / 3 > w)
-				h = w * 3 / 4;
-			else
-				w = h * 4 / 3;
-			break;
-		case DPScreenScaleModeAspectFit16x10:
-			if (h * 16 / 10 > w)
-				h = w * 10 / 16;
-			else
-				w = h * 16 / 10;
-			break;
-		case DPScreenScaleModeAspectFit16x9:
-			if (h * 16 / 9 > w)
-				h = w * 9 / 16;
-			else
-				w = h * 16 / 9;
-			break;
-		default:
-			break;
-	}
-	[self scaleScreenViewToSize:CGSizeMake(w, h) center:CGPointMake(cx, cy)];
-    return CGRectMake(cx-w/2, cy-h/2, w, h);
-}
-
-- (void)fillScreen:(CGRect)availRect
-{
-	CGFloat cx = CGRectGetMidX(availRect);
-	CGFloat cy = CGRectGetMidY(availRect);
-	CGFloat w = availRect.size.width;
-	CGFloat h = availRect.size.height;
-	[self scaleScreenViewToSize:availRect.size center:CGPointMake(cx, cy)];
-}
-
-- (void)scaleScreenViewToSize:(CGSize)size center:(CGPoint)center
-{
-    CGFloat sw = self.screenView.bounds.size.width;
-    CGFloat sh = self.screenView.bounds.size.height;
-    self.screenView.transform = CGAffineTransformMakeScale(size.width/sw,size.height/sh);
-	self.screenView.center = CGPointMake(center.x, center.y);
-	if ([DPSettings shared].pixelatedScaling) {
-		self.screenView.layer.magnificationFilter = kCAFilterNearest;
-		self.screenView.layer.shouldRasterize = YES;
-	} else {
-		self.screenView.layer.magnificationFilter = kCAFilterLinear;
-		self.screenView.layer.shouldRasterize = NO;
-	}
-}
-
-- (NSString*)currentCycles
-{
-    DPAppDelegate *d = (DPAppDelegate*)[[UIApplication sharedApplication] delegate];
-    
-    if (d.maxPercent != 0)
-    {
-        return [NSString stringWithFormat:@"%3d%%", d.maxPercent];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *configuration = [UIButtonConfiguration filledButtonConfiguration];
+    configuration.title = title;
+    configuration.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+    configuration.baseBackgroundColor = [UIColor colorWithRed:0.16 green:0.22 blue:0.30 alpha:1];
+    configuration.baseForegroundColor = UIColor.whiteColor;
+    button.configuration = configuration;
+    if (action) {
+        [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     }
-    else
-    {
-        return [NSString stringWithFormat:@"%4d", d.cycles];
+    return button;
+}
+
+- (UIButton *)keyButton:(NSString *)title label:(NSString *)label
+    scancode:(SDL_scancode)scancode inView:(UIView *)parent
+{
+    UIButton *button = [self buttonWithTitle:title action:NULL];
+    button.accessibilityLabel = label;
+    button.tag = scancode;
+    [button addTarget:self action:@selector(keyDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [button addTarget:self action:@selector(keyUp:) forControlEvents:UIControlEventTouchUpInside |
+        UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+    [parent addSubview:button];
+    return button;
+}
+
+- (void)configureHome
+{
+    UILabel *title = [[UILabel alloc] init];
+    title.text = @"Dyna Blaster";
+    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleLargeTitle];
+    title.textAlignment = NSTextAlignmentCenter;
+
+    _status = [[UILabel alloc] init];
+    _status.textColor = UIColor.secondaryLabelColor;
+    _status.textAlignment = NSTextAlignmentCenter;
+    _status.numberOfLines = 0;
+
+    _importButton = [self buttonWithTitle:@"Importovat složku hry" action:@selector(pickGameFolder)];
+    _playButton = [self buttonWithTitle:@"Hrát" action:@selector(play)];
+    _home = [[UIStackView alloc] initWithArrangedSubviews:@[title, _status, _importButton, _playButton]];
+    _home.axis = UILayoutConstraintAxisVertical;
+    _home.spacing = 12;
+    _home.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_home];
+
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_home.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [_home.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [_home.widthAnchor constraintEqualToConstant:320],
+        [_importButton.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [_playButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+}
+
+- (void)configureControls
+{
+    _controls = [[UIView alloc] init];
+    _controls.hidden = YES;
+    [self.view addSubview:_controls];
+    _directions = [[UIView alloc] init];
+    [_controls addSubview:_directions];
+    _actions = [[UIView alloc] init];
+    [_controls addSubview:_actions];
+
+    UIButton *up = [self keyButton:@"↑" label:@"Nahoru" scancode:SDL_SCANCODE_UP inView:_directions];
+    UIButton *left = [self keyButton:@"←" label:@"Doleva" scancode:SDL_SCANCODE_LEFT inView:_directions];
+    UIButton *down = [self keyButton:@"↓" label:@"Dolů" scancode:SDL_SCANCODE_DOWN inView:_directions];
+    UIButton *right = [self keyButton:@"→" label:@"Doprava" scancode:SDL_SCANCODE_RIGHT inView:_directions];
+    UIButton *bomb = [self keyButton:@"Bomba" label:@"Položit bombu" scancode:SDL_SCANCODE_SPACE inView:_actions];
+    UIButton *detonate = [self keyButton:@"Odpálit" label:@"Odpálit bombu" scancode:SDL_SCANCODE_LALT inView:_actions];
+    UIButton *enter = [self keyButton:@"↵" label:@"Enter" scancode:SDL_SCANCODE_RETURN inView:_actions];
+    UIButton *escape = [self keyButton:@"Esc" label:@"Escape" scancode:SDL_SCANCODE_ESCAPE inView:_actions];
+    _dosButtons = @[up, left, down, right, bomb, detonate, enter, escape];
+
+    _pauseButton = [self buttonWithTitle:@"Pauza" action:@selector(togglePause)];
+    [_directions addSubview:_pauseButton];
+    _passwordButton = [self buttonWithTitle:@"Heslo" action:@selector(showPassword)];
+    [_directions addSubview:_passwordButton];
+}
+
+- (NSURL *)gameFolder
+{
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+        inDomains:NSUserDomainMask].firstObject;
+    return [support URLByAppendingPathComponent:@"DynaBlaster" isDirectory:YES];
+}
+
+- (BOOL)containsGameExecutable:(NSURL *)folder
+{
+    NSArray<NSURL *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder
+        includingPropertiesForKeys:@[NSURLIsRegularFileKey] options:0 error:nil];
+    for (NSURL *item in items) {
+        if ([item.lastPathComponent caseInsensitiveCompare:@"DYNA.EXE"] != NSOrderedSame) {
+            continue;
+        }
+        NSNumber *regularFile = nil;
+        [item getResourceValue:&regularFile forKey:NSURLIsRegularFileKey error:nil];
+        if (regularFile.boolValue) {
+            return YES;
+        }
     }
-}
-
-- (int)currentFrameskip
-{
-    DPAppDelegate *d = (DPAppDelegate*)[[UIApplication sharedApplication] delegate];
-    return d.frameskip;
-}
-
-- (void)viewWillAppear:(BOOL)animated
-{
-    [super viewWillAppear:animated];
-    self.screenView.alpha = 1; // Try to fix reboot problem on iPad 3.2.x
-    dospad_resume();
- 
-    [self setNeedsUpdateOfPrefersPointerLocked];
-    [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
-}
-
-- (void)viewWillDisappear:(BOOL)animated
-{
-    [super viewWillDisappear:animated];
-    if (ISIPAD() && !_currentScene.isPortrait)
-    {
-        self.screenView.alpha = 0; // Try to fix reboot problem on iPad 3.2.x
-    }
-    dospad_pause();
-}
-
--(void)willResignActive
-{
-    [[DPKeyboardManager defaultManager] willResignActive];
-}
-
-- (void)onMouseLeftDown
-{
-    [self.screenView sendMouseEvent:0 left:YES down:YES];
-}
-
-- (void)onMouseLeftUp
-{
-    [self.screenView sendMouseEvent:0 left:YES down:NO];
-}
-
-- (void)onMouseRightDown
-{
-    [self.screenView sendMouseEvent:0 left:NO down:YES];
-}
-
-- (void)onMouseRightUp
-{
-    [self.screenView sendMouseEvent:0 left:NO down:NO];
-}
-
--(BOOL)onDoubleTap:(CGPoint)pt
-{
-    // Do nothing
     return NO;
 }
 
-// MARK: Mouse Hold
-
-- (void)indirectPointerDidClick:(CGPoint)pt
+- (void)refreshHome
 {
-  // Do nothing for now
+    BOOL imported = [self containsGameExecutable:self.gameFolder];
+    _status.text = _importing ? @"Kopíruji soubory…" :
+        (imported ? @"Hra je připravena ke spuštění." : @"Vyberte složku s původními DOS soubory a DYNA.EXE.");
+    _playButton.hidden = !imported;
+    _playButton.enabled = !_importing;
+    UIButtonConfiguration *configuration = _importButton.configuration;
+    configuration.title = imported ? @"Nahradit složku hry" : @"Importovat složku hry";
+    _importButton.configuration = configuration;
+    _importButton.enabled = !_importing;
 }
 
--(void)onHold:(CGPoint)pt
+- (void)pickGameFolder
 {
-	if ([DPSettings shared].showMouseHold)
-	{
-		CGPoint pt2 = [self.screenView convertPoint:pt toView:self.view];
-		holdIndicator.center=pt2;
-		[self.view bringSubviewToFront:holdIndicator];
-		[UIView animateWithDuration:0.3 animations:^{
-			holdIndicator.alpha = 1;
-		}];
-	}
-}
-
--(void)cancelHold:(CGPoint)pt
-{
-    holdIndicator.alpha=0;
-}
-
--(void)onHoldMoved:(CGPoint)pt
-{
-    CGPoint pt2 = [self.screenView convertPoint:pt toView:self.view];
-    holdIndicator.center=pt2;
-}
-
--(void)showOption:(id)sender
-{
-    [self alert:@"Action" message:@"Please choose an option"
-        actions:@[
-        [UIAlertAction actionWithTitle:@"Screenshot"
-                                 style:UIAlertActionStyleDefault
-                               handler:^(UIAlertAction * _Nonnull action) {
-            [[DOSPadEmulator sharedInstance] takeScreenshot];
-        }],
-        [UIAlertAction actionWithTitle:@"Help"
-                                 style:UIAlertActionStyleDefault
-                               handler:^(UIAlertAction * _Nonnull action) {
-            [[UIApplication sharedApplication]
-             openURL:[NSURL URLWithString:@"https://idos.litchie.com/docs"]
-             options:@{} completionHandler:nil];
-        }],
-        [UIAlertAction actionWithTitle:@"Settings"
-                                 style:UIAlertActionStyleDefault
-                               handler:^(UIAlertAction * _Nonnull action) {
-            [[UIApplication sharedApplication]
-             openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString]
-             options:@{} completionHandler:nil];
-        }]
-    ]
-         source:sender];
-}
-
-- (void)createPianoKeyboard
-{
-    NSString *ui_cfg = 0;//get_temporary_merged_file(configPath, get_default_config());
-    
-    if (ui_cfg != nil)
-    {
-        piano = [[PianoKeyboard alloc] initWithConfig:ui_cfg section:@"[piano.keybinding]"];
-        if (piano)
-        {
-            [self.view addSubview:piano];
-        }
+    if ([self containsGameExecutable:self.gameFolder]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Nahradit složku hry?"
+            message:@"Nový import nahradí dosavadní soubory a nastavení DOS hry. Uložené heslo úrovně zůstane dostupné."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Zrušit" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Vybrat složku" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self presentFolderPicker];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
     }
+    [self presentFolderPicker];
 }
 
-#pragma mark -
-// MARK: Mfi
-
--(void) openMfiMapper:(id)sender
+- (void)presentFolderPicker
 {
-	// Sometimes we press too early before the emulator sets up
-	// configuration file.
-	if (![DOSPadEmulator sharedInstance].started)
-		return;
-		
-	if (_mfiMapper) {
-		[self.view bringSubviewToFront:_mfiMapper];
-		return;
-	}
-
-	[self createFloatingInput:TAG_INPUT_KEYBOARD];
-
-	CGRect rect = _rootContainer.bounds;
-	rect.size.height -= kbd.frame.size.height+4;
-	
-	CGFloat maxHeight = 400;
-	if (rect.size.height > maxHeight)
-	{
-		rect.origin.y += (rect.size.height - maxHeight)/2;
-		rect.size.height = maxHeight;
-	}
-
-	CGFloat maxWidth = rect.size.height * 2;
-	if (rect.size.width > maxWidth)
-	{
-		rect.origin.x = (rect.size.width-maxWidth)/2;
-		rect.size.width = maxWidth;
-	}
-
-	_mfiMapper = [[MfiGamepadMapperView alloc] initWithFrame:rect configuration:_mfiConfig];
-	[_rootContainer addSubview:_mfiMapper];
-    kbd.externKeyDelegate = self;
-	_mfiMapper.delegate = self;
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
 }
 
-// MARK: MfiGamepadMapperDelegate
-
-- (void)mfiGamepadMapperDidClose:(MfiGamepadMapperView *)mapper
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 {
-	_mfiMapper = nil;
-	[self removeFloatingInput:TAG_INPUT_KEYBOARD];
+    NSURL *source = urls.firstObject;
+    if (!source || _importing || _running) {
+        return;
+    }
+    _importing = YES;
+    [self refreshHome];
+
+    NSURL *destination = self.gameFolder;
+    NSURL *parent = [destination URLByDeletingLastPathComponent];
+    NSURL *staging = [parent URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSFileManager *manager = [[NSFileManager alloc] init];
+        BOOL scoped = [source startAccessingSecurityScopedResource];
+        NSError *error = nil;
+        __block NSString *failure = nil;
+
+        if ([manager createDirectoryAtURL:parent withIntermediateDirectories:YES attributes:nil error:&error]) {
+            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *folder) {
+                NSError *copyError = nil;
+                if (![manager copyItemAtURL:folder toURL:staging error:&copyError]) {
+                    failure = copyError.localizedDescription;
+                } else if (![self containsGameExecutable:staging]) {
+                    failure = @"Ve vybrané složce chybí DYNA.EXE. Otevřete složku, která soubor přímo obsahuje.";
+                } else {
+                    BOOL installed;
+                    if ([manager fileExistsAtPath:destination.path]) {
+                        installed = [manager replaceItemAtURL:destination withItemAtURL:staging
+                            backupItemName:nil options:0 resultingItemURL:nil error:&copyError];
+                    } else {
+                        installed = [manager moveItemAtURL:staging toURL:destination error:&copyError];
+                    }
+                    if (!installed) {
+                        failure = copyError.localizedDescription;
+                    }
+                }
+            }];
+            [manager removeItemAtURL:staging error:nil];
+        }
+        if (scoped) {
+            [source stopAccessingSecurityScopedResource];
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_importing = NO;
+            [self refreshHome];
+            if (failure || error) {
+                [self showMessage:@"Import se nezdařil" body:failure ?: error.localizedDescription];
+            }
+        });
+    });
 }
 
-// MARK: MfiGamepadManagerDelegate
-
-- (void)mfiButton:(MfiGamepadButtonIndex)buttonIndex pressed:(BOOL)pressed atPlayer:(NSInteger)playerIndex
+- (void)showMessage:(NSString *)title body:(NSString *)body
 {
-	if (_mfiMapper)
-	{
-		[_mfiMapper onButton:buttonIndex pressed:pressed atPlayer:playerIndex];
-		return;
-	}
-
-	if (buttonIndex == MFI_GAMEPAD_BUTTON_A || buttonIndex == MFI_GAMEPAD_BUTTON_X)
-	{
-		if ([_mfiConfig isJoystickAtPlayer:playerIndex])
-		{
-			[[DOSPadEmulator sharedInstance] joystickButton:(buttonIndex == MFI_GAMEPAD_BUTTON_A?0:1)
-				pressed:pressed joystickIndex:playerIndex];
-			return;
-		}
-	}
-
-	int scancode = [_mfiConfig scancodeForButton:buttonIndex atPlayer:playerIndex];
-	if (scancode)
-	{
-		SDL_SendKeyboardKey( 0, pressed?SDL_PRESSED:SDL_RELEASED, scancode);
-	}
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+        message:body preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)mfiJoystickMoveWithX:(float)x y:(float)y atPlayer:(NSInteger)playerIndex
+- (void)play
 {
-	if (_mfiMapper)
-	{
-		[_mfiMapper onJoystickMoveWithX:x y:y atPlayer:playerIndex];
-		return;
-	}
-	if ([_mfiConfig isJoystickAtPlayer:playerIndex])
-	{
-		[[DOSPadEmulator sharedInstance] updateJoystick:playerIndex x:x y:y];
-	}
+    if (_running || _importing || ![self containsGameExecutable:self.gameFolder]) {
+        return;
+    }
+    DOSPadEmulator *emulator = DOSPadEmulator.sharedInstance;
+    emulator.workingDirectory = self.gameFolder;
+    emulator.delegate = self;
+    [emulator start];
 }
-
-- (void)mfiDidUpdatePlayers
-{
-	NSLog(@"mfi did update players");
-	if (_mfiMapper) {
-		[_mfiMapper update];
-	}
-}
-
-# pragma - mark KeyDelegate
--(void)onKeyDown:(KeyView*)k {
-	if (_mfiMapper && k.code > 0)
-	{
-		[_mfiMapper onKey:k.code pressed:YES];
-	}
-}
-
--(void)onKeyUp:(KeyView*)k {
-	if (_mfiMapper && k.code > 0)
-	{
-		[_mfiMapper onKey:k.code pressed:YES];
-	}
-}
-
--(void) onKeyFunction:(KeyView *)k {
-}
-
-// MARK: GCKeyboard Manager
-
-- (void)keyboardManager:(DPKeyboardManager *)manager scancode:(int)scancode pressed:(BOOL)pressed
-{
-    SDL_SendKeyboardKey( 0, pressed?SDL_PRESSED:SDL_RELEASED, scancode);
-}
-
-- (void)keyboardManagerDidReleaseHostKey:(DPKeyboardManager *)manager
-{
-    NSLog(@"host key released");
-}
-
-// MARK: GCMouse Manager
-
-- (void)mouseManager:(DPMouseManager *)manager button:(int)index pressed:(BOOL)pressed
-{
-    [self.screenView sendMouseEvent:0 left:index==0 down:pressed];
-}
-
-- (void)mouseManager:(DPMouseManager *)manager moveX:(CGFloat)x andY:(CGFloat)y
-{
-    CGSize size1 = self.screenView.frame.size;
-    CGSize size2 = self.screenView.bounds.size;
-    [self.screenView sendMouseMotion:0 x:x/size1.width*size2.width y:-y/size1.height*size2.height];
-}
-
-// MARK: DOSEmulatorDelegate
 
 - (void)emulatorWillStart:(DOSPadEmulator *)emulator
 {
-	_gamepadConfig = [[DPGamepadConfiguration alloc] initWithURL:[NSURL
-		fileURLWithPath:[DOSPadEmulator sharedInstance].gamepadConfigFile]];
-	[[self findGamepad] applyConfiguration:_gamepadConfig];
-	_mfiConfig = [[MfiGamepadConfiguration alloc] initWithConfig:emulator.mfiConfigFile];
-	_mfiManager = [MfiGamepadManager defaultManager];
-	_mfiManager.delegate = self;
- 
-    [DPMouseManager defaultManager].delegate = self;
-    [DPKeyboardManager defaultManager].delegate = self;
+    _running = YES;
+    _home.hidden = YES;
+    _controls.hidden = NO;
+    self.screenView.hidden = NO;
+    [self updatePause];
+}
+
+- (void)emulatorDidStop
+{
+    [self releaseKeys];
+    _running = NO;
+    _paused = NO;
+    _home.hidden = NO;
+    _controls.hidden = YES;
+    self.screenView.hidden = YES;
+    [self refreshHome];
 }
 
 - (void)emulator:(DOSPadEmulator *)emulator saveScreenshot:(NSString *)path
 {
-	UIImage *image = [self.screenView capture];
-	if (image) {
-		[UIImagePNGRepresentation(image) writeToFile:path atomically:YES];
-	}
-}
-
--(void)openDriveMountPicker:(DriveMountType)mountType
-{
-	NSArray *utis = nil;
-	switch (mountType) {
-		case DriveMount_Default:
-			utis = @[
-				@"public.folder",
-				@"com.litchie.idos-package",
-				@"com.litchie.idos-cdimage",
-				@"com.litchie.idos-diskimage"
-			];
-			break;
-		case DriveMount_Folder:
-			utis = @[@"public.folder"];
-			break;
-		case DriveMount_Packages:
-			utis = @[
-				@"com.litchie.idos-package",
-				@"net.washboardabs.boxer-game-package",
-			];
-			break;
-		case DriveMount_DiskImage:
-			utis = @[
-				@"com.litchie.idos-diskimage"
-			];
-			break;
-		case DriveMount_CDImage:
-			utis = @[
-				@"com.litchie.idos-cdimage"
-			];
-			break;
-		default:
-			break;
-	}
-	
-	UIDocumentPickerViewController *picker;
-	picker = [[UIDocumentPickerViewController alloc]
-		initWithDocumentTypes:utis
-		inMode:UIDocumentPickerModeOpen];
-	picker.delegate = self;
-	if (@available(iOS 13.0, *)) {
-		picker.shouldShowFileExtensions = YES;
-	}
-	if (@available(iOS 11.0, *)) {
-		picker.allowsMultipleSelection = YES;
-	}
-	[self presentViewController:picker
-		animated:YES
-		completion:nil];
-}
-
-- (void)emulator:(DOSPadEmulator *)emulator open:(NSString*)path
-{
-	if (path == nil)
-	{
-		[self openDriveMountPicker:DriveMount_Default];
-	}
-	else if ([path isEqualToString:@"-d"])
-	{
-		[self openDriveMountPicker:DriveMount_Folder];
-	}
-}
-
-
-#pragma mark - DocumentPickerDelegate
-
-- (void)documentPicker:(UIDocumentPickerViewController *)controller
-	didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
-{
-	NSMutableString *cmd = [NSMutableString string];
-	NSFileManager *fm = [NSFileManager defaultManager];
-	
-	for (NSURL *url in urls) {
-		NSURL *url = [urls firstObject];
-		[url startAccessingSecurityScopedResource];
-		NSString *ext = url.pathExtension.lowercaseString;
-		if ([ext isEqualToString:@"iso"] || [ext isEqualToString:@"cue"]) {
-			[cmd appendFormat:@"imgmount d \"%@\" -t iso -fs iso\n", url.path];
-		} else if ([ext isEqualToString:@"img"]) {
-			NSDictionary *attrs = [fm attributesOfItemAtPath:url.path error:nil];
-			NSNumber *fileSize = [attrs objectForKey:NSFileSize];
-			if ([fileSize integerValue] > 2000000) {
-				[cmd appendFormat:@"imgmount d \"%@\" -autoinc\n", url.path];
-			} else {
-				[cmd appendFormat:@"imgmount a \"%@\" -t floppy\n", url.path];
-			}
-		} else {
-			[cmd appendFormat:@"mount d \"%@\" -autoinc\n", url.path];
-		}
-	}
-	
-	if ([cmd length] > 1000) {
-		[self alert:@"Can not mount" message:@"Too many items"];
-		return;
-	}
-	if ([cmd length] > 0) {
-        if ([[DOSPadEmulator sharedInstance] sendCommand:cmd] != YES) {
-            [self alert:@"Can not mount because command line is not ready"];
-        }
+    UIImage *image = [self.screenView capture];
+    if (image) {
+        [UIImagePNGRepresentation(image) writeToFile:path atomically:YES];
     }
 }
 
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
+- (void)emulator:(DOSPadEmulator *)emulator open:(NSString *)path
 {
-	// Do nothing
+    // A running DOS session retains its own local game directory.
 }
 
-#pragma mark -
-// MARK: Misc configurations
-
-- (BOOL)prefersHomeIndicatorAutoHidden
+- (void)keyDown:(UIButton *)button
 {
-	return YES;
+    NSNumber *code = @(button.tag);
+    if (_running && !_paused && _applicationActive && ![_heldKeys containsObject:code]) {
+        [_heldKeys addObject:code];
+        [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:YES];
+    }
 }
 
-- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)interfaceOrientation
+- (void)keyUp:(UIButton *)button
 {
-    return YES;
+    NSNumber *code = @(button.tag);
+    if ([_heldKeys containsObject:code]) {
+        [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:NO];
+        [_heldKeys removeObject:code];
+    }
+}
+
+- (void)releaseKeys
+{
+    for (NSNumber *code in _heldKeys) {
+        [DOSPadEmulator.sharedInstance sendKey:code.intValue pressed:NO];
+    }
+    [_heldKeys removeAllObjects];
+}
+
+- (void)setApplicationActive:(BOOL)active
+{
+    _applicationActive = active;
+    [self updatePause];
+}
+
+- (void)togglePause
+{
+    _paused = !_paused;
+    [self updatePause];
+}
+
+- (void)updatePause
+{
+    BOOL suspended = _paused || _editingPassword || !_applicationActive;
+    if (suspended) {
+        [self releaseKeys];
+        dospad_pause();
+    } else {
+        dospad_resume();
+    }
+    for (UIButton *button in _dosButtons) {
+        button.enabled = !suspended;
+    }
+    UIButtonConfiguration *configuration = _pauseButton.configuration;
+    configuration.title = _paused ? @"Pokračovat" : @"Pauza";
+    _pauseButton.configuration = configuration;
+}
+
+- (void)showPassword
+{
+    _editingPassword = YES;
+    [self updatePause];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Heslo úrovně"
+        message:@"Kód z obrazovky hry si uložte. Pro obnovení nejprve otevřete ve hře nabídku PASSWORD."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"8 písmen";
+        field.keyboardType = UIKeyboardTypeASCIICapable;
+        field.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.text = [NSUserDefaults.standardUserDefaults stringForKey:ProgressPasswordKey];
+    }];
+    __weak UITextField *field = alert.textFields.firstObject;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Zavřít" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        self->_editingPassword = NO;
+        [self updatePause];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Uložit" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self handlePassword:field.text sendToGame:NO];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Zadat do hry" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self handlePassword:field.text sendToGame:YES];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)handlePassword:(NSString *)text sendToGame:(BOOL)send
+{
+    NSString *password = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].uppercaseString;
+    NSCharacterSet *nonLetters = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZ"].invertedSet;
+    _editingPassword = NO;
+    if (password.length != 8 || [password rangeOfCharacterFromSet:nonLetters].location != NSNotFound) {
+        [self updatePause];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self showMessage:@"Neplatné heslo" body:@"Heslo musí obsahovat osm písmen A–Z."];
+        });
+        return;
+    }
+    if (send) {
+        _paused = NO;
+        [self updatePause];
+        [DOSPadEmulator.sharedInstance sendText:password.lowercaseString];
+    } else {
+        [NSUserDefaults.standardUserDefaults setObject:password forKey:ProgressPasswordKey];
+        [self updatePause];
+    }
+}
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
+    const CGFloat panelWidth = 140;
+    const CGFloat keySize = 44;
+    const CGFloat gap = 4;
+    CGFloat height = CGRectGetHeight(safe);
+    CGFloat width = CGRectGetWidth(safe);
+    _controls.frame = safe;
+    _directions.frame = CGRectMake(0, 0, panelWidth, height);
+    _actions.frame = CGRectMake(width - panelWidth, 0, panelWidth, height);
+
+    CGFloat directionTop = height - 2 * keySize - gap - 8;
+    _dosButtons[0].frame = CGRectMake(keySize + gap, directionTop, keySize, keySize);
+    for (NSInteger index = 1; index <= 3; index++) {
+        _dosButtons[index].frame = CGRectMake((index - 1) * (keySize + gap), directionTop + keySize + gap, keySize, keySize);
+    }
+    _pauseButton.frame = CGRectMake(0, 8, panelWidth, keySize);
+    _passwordButton.frame = CGRectMake(0, 8 + keySize + gap, panelWidth, keySize);
+    _dosButtons[4].frame = CGRectMake(8, height - 72, panelWidth - 8, 64);
+    _dosButtons[5].frame = CGRectMake(8, height - 72 - keySize - gap, panelWidth - 8, keySize);
+    _dosButtons[6].frame = CGRectMake(8, 8, 62, keySize);
+    _dosButtons[7].frame = CGRectMake(78, 8, 62, keySize);
+
+    [self layoutScreen];
+}
+
+- (void)layoutScreen
+{
+    CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
+    CGRect viewport = CGRectInset(safe, 144, 0);
+    CGSize pixels = self.screenView.bounds.size;
+    if (CGRectIsEmpty(viewport) || pixels.width <= 0 || pixels.height <= 0) {
+        return;
+    }
+
+    CGFloat width = MIN(CGRectGetWidth(viewport), CGRectGetHeight(viewport) * 4.0 / 3.0);
+    CGFloat height = width * 3.0 / 4.0;
+    self.screenView.center = CGPointMake(CGRectGetMidX(viewport), CGRectGetMidY(viewport));
+    self.screenView.transform = CGAffineTransformMakeScale(width / pixels.width, height / pixels.height);
+    self.screenView.layer.magnificationFilter = kCAFilterNearest;
+}
+
+- (void)onResize:(CGSize)size
+{
+    self.screenView.bounds = (CGRect){CGPointZero, size};
+    [self layoutScreen];
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations
 {
-	return UIInterfaceOrientationMaskAll;
-}
-
-- (CGRect)safeRootRect
-{
-    return UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+    return UIInterfaceOrientationMaskLandscape;
 }
 
 - (BOOL)prefersStatusBarHidden
 {
-	return YES;
-}
-
-- (BOOL)prefersPointerLocked
-{
     return YES;
-}
-
-- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
-    return UIRectEdgeAll; // Defer system gestures on all edges
 }
 
 @end

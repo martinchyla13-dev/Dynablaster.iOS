@@ -3306,13 +3306,13 @@
 				E7BE12A2128BF31A0046990B /* Resources */,
 				E7BE12E7128BF31A0046990B /* Sources */,
 				E7BE1304128BF31A0046990B /* Frameworks */,
-				E79610A1256A6B5700556B9D /* Embed App Extensions */,
+
 			);
 			buildRules = (
 			);
 			dependencies = (
 				E79610262564DC9700556B9D /* PBXTargetDependency */,
-				E7B2BBED252628D300490083 /* PBXTargetDependency */,
+
 				E7BE1298128BF31A0046990B /* PBXTargetDependency */,
 				E7BE129A128BF31A0046990B /* PBXTargetDependency */,
 				E7BE129C128BF31A0046990B /* PBXTargetDependency */,
@@ -3436,122 +3436,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				E7BE12B7128BF31A0046990B /* configs in Resources */,
-				E7A01EFB1CC9C1C50036A4CF /* button.png in Resources */,
 				F2A095812BC3B86300BD25E3 /* PrivacyInfo.xcprivacy in Resources */,
-				E7D98C6A1CCA067400A17CFC /* modepianopressed~ipad.png in Resources */,
-				E7A01EFD1CC9C1F00036A4CF /* Settings.bundle in Resources */,
-				E7BE12D0128BF31A0046990B /* centre.png in Resources */,
-				E7BE12D1128BF31A0046990B /* east.png in Resources */,
-				E7BE12D2128BF31A0046990B /* north.png in Resources */,
-				E7BE12D3128BF31A0046990B /* northeast.png in Resources */,
-				E7BE12D4128BF31A0046990B /* northwest.png in Resources */,
-				E7BE12D5128BF31A0046990B /* south.png in Resources */,
-				E7BE12D6128BF31A0046990B /* southeast.png in Resources */,
-				E7BE12D7128BF31A0046990B /* southwest.png in Resources */,
-				E7BE12D8128BF31A0046990B /* west.png in Resources */,
-				E7BE12D9128BF31A0046990B /* centre@2x.png in Resources */,
-				E7BE12E2128BF31A0046990B /* dpad.png in Resources */,
-				E7BE12E3128BF31A0046990B /* dpad@2x.png in Resources */,
-				E7BE12E4128BF31A0046990B /* dpadpressed.png in Resources */,
-				E72BE74212911E2B009DC46A /* bar-portrait-iphone.png in Resources */,
-				E72BE74312911E2B009DC46A /* bar-portrait-iphone@2x.png in Resources */,
-				E72BE74412911E2B009DC46A /* bar.png in Resources */,
 				E7A482461FF733E400AE7DB6 /* LaunchScreen.storyboard in Resources */,
-				E77E08532548007C00B5B11D /* default.idostheme in Resources */,
-				E7A01EFC1CC9C1C80036A4CF /* buttonpressed.png in Resources */,
-				E72BE74812911E2B009DC46A /* gear.png in Resources */,
-				E7B2BBEA2525728600490083 /* screenshot_bg.png in Resources */,
-				E72BE74C12911E2B009DC46A /* keyboard.png in Resources */,
-				E72BE74D12911E2B009DC46A /* leftmouse.png in Resources */,
-				E72BE74E12911E2B009DC46A /* leftmouse@2x.png in Resources */,
-				E72BE74F12911E2B009DC46A /* longbutton.png in Resources */,
-				E72BE75012911E2B009DC46A /* modesel.png in Resources */,
-				E72BE75112911E2B009DC46A /* rightmouse.png in Resources */,
-				E72BE75212911E2B009DC46A /* rightmouse@2x.png in Resources */,
-				E72BE75312911E2B009DC46A /* slider.png in Resources */,
-				E72BE75412911E2B009DC46A /* switch.png in Resources */,
-				E72BE75512911E2B009DC46A /* switch@2x.png in Resources */,
-				E72BE75612911E2B009DC46A /* switchbutton.png in Resources */,
-				E72BE75712911E2B009DC46A /* switchbutton@2x.png in Resources */,
-				E72BE75E12911E83009DC46A /* joystickbtn.wav in Resources */,
-				E72BE75F12911E83009DC46A /* joystickmove.wav in Resources */,
-				E72BE76012911E83009DC46A /* keypress.wav in Resources */,
-				E770957E1297BA4C0040ADA2 /* ipadleftside.png in Resources */,
-				E770957F1297BA4C0040ADA2 /* ipadrightside.png in Resources */,
-				E77096201297F5670040ADA2 /* light.png in Resources */,
-				E71A268E129A1B2D0013D51C /* landbariphon.png in Resources */,
-				E71A268F129A1B2D0013D51C /* landbariphon@2x.png in Resources */,
-				E7107154129A8E5A00B21291 /* cpuwindow.png in Resources */,
-				E7107155129A8E5A00B21291 /* exitfull.png in Resources */,
-				E7107156129A8E5A00B21291 /* landbarblank.png in Resources */,
-				E7107157129A8E5A00B21291 /* landbarblank@2x.png in Resources */,
-				E7107158129A8E5A00B21291 /* landbarblank~iPad.png in Resources */,
-				E7107159129A8E5A00B21291 /* modegamepad.png in Resources */,
 				F26258C12CB3B6390040584F /* Main.storyboard in Resources */,
-				E710715A129A8E5A00B21291 /* modegamepadpressed.png in Resources */,
-				E710715B129A8E5A00B21291 /* modejoy.png in Resources */,
-				E710715C129A8E5A00B21291 /* modejoypressed.png in Resources */,
-				E7D98C651CCA067400A17CFC /* modepiano.png in Resources */,
-				E710715D129A8E5A00B21291 /* modenumpad.png in Resources */,
-				E710715E129A8E5A00B21291 /* modenumpadpressed.png in Resources */,
-				E710715F129A8E5A00B21291 /* options.png in Resources */,
-				E7D98C671CCA067400A17CFC /* modepiano~ipad.png in Resources */,
-				E7A482421FF731C100AE7DB6 /* Assets.xcassets in Resources */,
-				E7107160129A8E5A00B21291 /* sticky.png in Resources */,
-				E7D98C661CCA067400A17CFC /* modepiano@2x.png in Resources */,
-				E71071A7129AA00000B21291 /* modegamepad@2x.png in Resources */,
-				E71071A8129AA00000B21291 /* modegamepadpressed@2x.png in Resources */,
-				E71071A9129AA00000B21291 /* modejoy@2x.png in Resources */,
-				E71071AA129AA00000B21291 /* modejoypressed@2x.png in Resources */,
-				E71071AB129AA00000B21291 /* modenumpad@2x.png in Resources */,
-				E71071AC129AA00000B21291 /* modenumpadpressed@2x.png in Resources */,
-				E71071B5129AA13500B21291 /* cpuwindow@2x.png in Resources */,
-				E71071D8129AA7CF00B21291 /* unsticky.png in Resources */,
-				E710722B129AB6F200B21291 /* modegamepad~ipad.png in Resources */,
-				E710722C129AB6F200B21291 /* modegamepadpressed~ipad.png in Resources */,
-				E729BDFC129B506E002B05B2 /* cpuwindow~ipad.png in Resources */,
-				E729BDFD129B506E002B05B2 /* exitfull~ipad.png in Resources */,
-				E729BDFE129B506E002B05B2 /* modejoy~ipad.png in Resources */,
-				E729BDFF129B506E002B05B2 /* modejoypressed~ipad.png in Resources */,
-				E729BE00129B506E002B05B2 /* modenumpad~ipad.png in Resources */,
-				E729BE01129B506E002B05B2 /* modenumpadpressed~ipad.png in Resources */,
-				E729BE02129B506E002B05B2 /* options@2x.png in Resources */,
-				E729BE03129B506E002B05B2 /* options~ipad.png in Resources */,
-				E729BE04129B506E002B05B2 /* sticky@2x.png in Resources */,
-				E729BE05129B506E002B05B2 /* sticky~ipad.png in Resources */,
-				E729BE06129B506E002B05B2 /* unsticky@2x.png in Resources */,
-				E729BE07129B506E002B05B2 /* unsticky~ipad.png in Resources */,
-				E729BF4F129BF18F002B05B2 /* mouseoff.png in Resources */,
-				E729BF50129BF18F002B05B2 /* mouseoff@2x.png in Resources */,
-				E729BF51129BF18F002B05B2 /* mouseoff~ipad.png in Resources */,
-				E729BF52129BF18F002B05B2 /* mouseon.png in Resources */,
-				E729BF53129BF18F002B05B2 /* mouseon@2x.png in Resources */,
-				E729BF54129BF18F002B05B2 /* mouseon~ipad.png in Resources */,
-				E7123FE0129D0D470021237F /* dpadglass.png in Resources */,
-				E7123FE1129D0D470021237F /* glass-centre.png in Resources */,
-				E7123FE3129D0D470021237F /* glass-east.png in Resources */,
-				E7123FE5129D0D470021237F /* glass-north.png in Resources */,
-				E7123FE7129D0D470021237F /* glass-northeast.png in Resources */,
-				E7123FE9129D0D470021237F /* glass-northwest.png in Resources */,
-				E7123FEB129D0D470021237F /* glass-south.png in Resources */,
-				E7D98C681CCA067400A17CFC /* modepianopressed.png in Resources */,
-				E7123FED129D0D470021237F /* glass-southeast.png in Resources */,
-				E7123FEF129D0D470021237F /* glass-southwest.png in Resources */,
-				E7123FF1129D0D470021237F /* glass-west.png in Resources */,
-				E7D98C691CCA067400A17CFC /* modepianopressed@2x.png in Resources */,
-				E7D78A65129E19380020D4A7 /* btn.png in Resources */,
-				E7D78A67129E19380020D4A7 /* btnpressed.png in Resources */,
-				E7D78AC6129E98480020D4A7 /* fire.png in Resources */,
-				E7D78AC7129E98480020D4A7 /* firepressed.png in Resources */,
-				E75276E712A0A77E00278BA1 /* modekeyoff.png in Resources */,
-				E75276E812A0A77E00278BA1 /* modekeyoff@2x.png in Resources */,
-				E75276E912A0A77E00278BA1 /* modekeyoff~ipad.png in Resources */,
-				E75276EA12A0A77E00278BA1 /* modekeyon.png in Resources */,
-				E75276EB12A0A77E00278BA1 /* modekeyon@2x.png in Resources */,
-				E75276EC12A0A77E00278BA1 /* modekeyon~ipad.png in Resources */,
-				E7A01EF81CC9C1AE0036A4CF /* kbd.png in Resources */,
-				E7A01EF71CC9C1AB0036A4CF /* gift.png in Resources */,
-				E7EB354812A7C4320091D718 /* exitfull@2x.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4477,7 +4364,6 @@
 		E7BE1314128BF31A0046990B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -4494,8 +4380,8 @@
 				);
 				GCC_VERSION = com.apple.compilers.llvm.clang.1_0;
 				INFOPLIST_FILE = "Resources/iDOS-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "iDOS 3";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_CFBundleDisplayName = "Dyna Blaster";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
@@ -4507,11 +4393,13 @@
 					Foundation,
 					"-framework",
 					UIKit,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.litchie.idos3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.martinchyla13.dynablaster;
 				PRODUCT_NAME = iDOS;
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_WORKSPACE_SKIPPED_SDK_FRAMEWORKS = OpenGLES;
 			};
 			name = Debug;
@@ -4519,7 +4407,6 @@
 		E7BE1315128BF31A0046990B /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -4534,8 +4421,8 @@
 				);
 				GCC_VERSION = com.apple.compilers.llvm.clang.1_0;
 				INFOPLIST_FILE = "Resources/iDOS-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "iDOS 3";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_CFBundleDisplayName = "Dyna Blaster";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
@@ -4547,11 +4434,13 @@
 					Foundation,
 					"-framework",
 					UIKit,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.litchie.idos3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.martinchyla13.dynablaster;
 				PRODUCT_NAME = iDOS;
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = NO;
 				VALIDATE_WORKSPACE_SKIPPED_SDK_FRAMEWORKS = OpenGLES;
 				ZERO_LINK = NO;
@@ -4642,7 +4531,6 @@
 		E7D98C641CC9FA6E00A17CFC /* AppStore */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -4658,8 +4546,8 @@
 				);
 				GCC_VERSION = com.apple.compilers.llvm.clang.1_0;
 				INFOPLIST_FILE = "Resources/iDOS-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "iDOS 3";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_CFBundleDisplayName = "Dyna Blaster";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
@@ -4671,11 +4559,13 @@
 					Foundation,
 					"-framework",
 					UIKit,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.litchie.idos3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.martinchyla13.dynablaster;
 				PRODUCT_NAME = iDOS;
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;
 				VALIDATE_WORKSPACE_SKIPPED_SDK_FRAMEWORKS = OpenGLES;
 				ZERO_LINK = NO;
@@ -4701,7 +4591,6 @@
 		F20BD44F26DDA5D000AEB448 /* Adhoc */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -4716,8 +4605,8 @@
 				);
 				GCC_VERSION = com.apple.compilers.llvm.clang.1_0;
 				INFOPLIST_FILE = "Resources/iDOS-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "iDOS 3";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_CFBundleDisplayName = "Dyna Blaster";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
@@ -4729,11 +4618,13 @@
 					Foundation,
 					"-framework",
 					UIKit,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.litchie.idos3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.martinchyla13.dynablaster;
 				PRODUCT_NAME = iDOS;
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;
 				VALIDATE_WORKSPACE_SKIPPED_SDK_FRAMEWORKS = OpenGLES;
 				ZERO_LINK = NO;

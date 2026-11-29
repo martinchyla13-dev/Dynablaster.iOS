@@ -1,0 +1,53 @@
+name: iOS IPA
+
+on:
+  push:
+    branches: [master, "codex/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build iPhone Release
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project dospad.xcodeproj -scheme iDOS -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DynaBuild" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO build
+      - name: Package and verify IPA
+        run: |
+          set -euo pipefail
+          product="$RUNNER_TEMP/DynaBuild/Build/Products/Release-iphoneos/iDOS.app"
+          app="$RUNNER_TEMP/DynaIPA/Payload/iDOS.app"
+          mkdir -p "$(dirname "$app")"
+          ditto "$product" "$app"
+          mkdir "$app/Licenses"
+          cp LICENSE "$app/Licenses/DOSPad-GPL-2.0.txt"
+          cp Resources/COPYRIGHT.TXT "$app/Licenses/DOSPad-Copyright.txt"
+          cp SDL/COPYING "$app/Licenses/SDL-COPYING.txt"
+          printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" > "$app/Licenses/Source.txt"
+
+          lipo -verify_arch arm64 "$app/iDOS"
+          test ! -e "$app/PlugIns"
+          test ! -e "$app/embedded.mobileprovision"
+          if find "$app" -iname '*.exe' -o -iname '*.com' -o -iname '*.bat' | grep -q .; then
+            echo "Unexpected DOS program in the app bundle."
+            exit 1
+          fi
+          (cd "$RUNNER_TEMP/DynaIPA" && zip -qry "$RUNNER_TEMP/DynaBlaster.ipa" Payload)
+          unzip -tq "$RUNNER_TEMP/DynaBlaster.ipa"
+      - name: Upload IPA for AltStore Classic
+        uses: actions/upload-artifact@v4
+        with:
+          name: DynaBlaster-AltStore-Classic
+          path: ${{ runner.temp }}/DynaBlaster.ipa
+          if-no-files-found: error

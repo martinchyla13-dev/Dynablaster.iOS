@@ -21,6 +21,7 @@
 @protocol DOSPadEmulatorDelegate
 
 - (void)emulatorWillStart:(DOSPadEmulator*)emulator;
+- (void)emulatorDidStop;
 - (void)emulator:(DOSPadEmulator*)emulator saveScreenshot:(NSString*)path;
 - (void)emulator:(DOSPadEmulator *)emulator open:(NSString*)path;
 
