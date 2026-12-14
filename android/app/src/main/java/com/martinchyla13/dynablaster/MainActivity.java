@@ -102,6 +102,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         game = new GameFiles(this).installed();
         showHome();
         if (game != null) startSession();
+        else {
+            // Only stage the first import. Never replace a previously installed game.
+            File dir = getExternalFilesDir(null);
+            File archive = dir == null ? null : new File(dir, "game.zip");
+            if (archive != null && archive.isFile()) importGame(Uri.fromFile(archive), false);
+        }
     }
 
     private int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -189,12 +195,13 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         bar.topMargin = dp(34);
         safe.addView(toolbar, bar);
-        pause = button("Pauza", this::togglePause);
+        pause = button("Pauza", () -> { togglePause(); if (!paused) setExpanded(false); });
         toolbar.addView(pause);
         toolbar.addView(button("Heslo", this::password));
-        toolbar.addView(button("Enter", () -> toolbarKey(7)));
-        toolbar.addView(button("Esc", () -> toolbarKey(8)));
+        toolbar.addView(button("Enter", () -> { setExpanded(false); toolbarKey(7); }));
+        toolbar.addView(button("Esc", () -> { setExpanded(false); toolbarKey(8); }));
         toolbar.addView(button("Nastavení", this::settings));
+        toolbar.addView(button("Zavřít lištu", () -> setExpanded(false)));
         handle = button("⌄", () -> setExpanded(!expanded));
         handle.setContentDescription("Herní nabídka");
         handle.setTextSize(24);
@@ -568,6 +575,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                     importing = false;
                     if (isDestroyed()) return;
                     game = imported;
+                    android.util.Log.i("TVImport", "Dyna: imported");
                     bombSprites.clear();
                     preferences.edit().remove("useBombInGame").apply();
                     applyBombPhoto();
@@ -578,6 +586,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                     importing = false;
                     if (isDestroyed()) return;
                     showHome();
+                    android.util.Log.w("TVImport", "Dyna: failed");
                     message("Import se nezdařil. " + exception.getLocalizedMessage());
                 });
             }
@@ -647,6 +656,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         if (diagnostics != null) diagnostics.framePresented();
         if (!hasFrame) {
             hasFrame = true;
+            android.util.Log.i("TVImport", "Dyna: first frame");
             updateToolbar();
         }
     }
@@ -681,7 +691,10 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     private void toolbarKey(int key) {
-        if (running && !isSuspended()) NativeDos.key(key, true);
+        if (running && !isSuspended()) {
+            NativeDos.key(key, true);
+            root.postDelayed(() -> { if (running) NativeDos.key(key, false); }, 100);
+        }
     }
 
     private void setExpanded(boolean value) {
@@ -690,6 +703,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         toolbar.animate().cancel();
         updateToolbar();
         if (value && toolbar.getVisibility() == View.VISIBLE) {
+            pause.requestFocus();
             toolbar.setTranslationY(-dp(18));
             toolbar.animate().translationY(0).setDuration(140).start();
         } else {
@@ -699,12 +713,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     private void updateToolbar() {
         boolean show = running && !gameView.editing;
-        handle.setVisibility(show ? View.VISIBLE : View.GONE);
+        handle.setVisibility(View.GONE);
         handle.setText(expanded ? "⌃" : "⌄");
-        float alpha = preferences.getFloat("toolbarAlpha", .35f);
+        toolbar.setBackgroundColor(0xe01b2334);
         handle.setTextColor(0x59ffffff);
         toolbar.setVisibility(show && expanded ? View.VISIBLE : View.GONE);
-        toolbar.setAlpha(Math.max(.35f, alpha));
+        toolbar.setAlpha(1f);
         pause.setText(paused ? "Pokračovat" : "Pauza");
     }
 
@@ -827,7 +841,6 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             dialog.dismiss();
             root.post(this::bombPhotoSettings);
         }));
-        choices.addView(button("Upravit rozložení", () -> { dialog.dismiss(); editLayout(true); }));
         choices.addView(button("Výchozí rozložení", () -> {
             SharedPreferences.Editor edit = preferences.edit();
             for (int i = 0; i < 7; i++) edit.remove("x" + i).remove("y" + i);
@@ -837,7 +850,6 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             gameView.invalidate();
         }));
         check(choices, "Roztáhnout obraz na celou plochu", "stretch", true);
-        check(choices, "Skrýt dotykové prvky při připojení ovladače", "hideTouch", false);
         slider(choices, "Hlasitost", "volume", 0, 1, 1);
         slider(choices, "Velikost joysticku", "stickSize", 64, 150, 112);
         slider(choices, "Citlivost joysticku", "gain", .5f, 2, 1);
@@ -921,7 +933,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         }
         if (controllerConnected != connected) clearInput();
         controllerConnected = connected;
-        gameView.controlsVisible = !(connected && preferences.getBoolean("hideTouch", false));
+        gameView.controlsVisible = false;
         gameView.invalidate();
     }
 
@@ -930,6 +942,16 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     @Override public void onInputDeviceRemoved(int id) { clearInput(); controllersChanged(); }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int tvKey = event.getKeyCode();
+        if (running && !modal && !gameView.editing && dosKeyboard.getVisibility() != View.VISIBLE
+                && (tvKey == KeyEvent.KEYCODE_BUTTON_R1 || tvKey == KeyEvent.KEYCODE_MENU)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                setExpanded(!expanded);
+            return true;
+        }
+        // Keep D-pad and confirm keys available to Android focus navigation.
+        if (expanded || dosKeyboard.getVisibility() == View.VISIBLE)
+            return super.dispatchKeyEvent(event);
         if (!running || !hasFrame || !foreground || !focused || modal || gameView.editing
                 || (!event.isFromSource(InputDevice.SOURCE_GAMEPAD)
                     && !event.isFromSource(InputDevice.SOURCE_DPAD)
@@ -957,8 +979,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             return true;
         }
         int key = switch (code) {
-            case KeyEvent.KEYCODE_BUTTON_A -> 5;
-            case KeyEvent.KEYCODE_BUTTON_B -> 6;
+            case KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> 5;
+            case KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_L1 -> 6;
             case KeyEvent.KEYCODE_BUTTON_X -> 7;
             case KeyEvent.KEYCODE_BUTTON_Y -> 8;
             default -> 0;
@@ -969,8 +991,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (expanded || dosKeyboard.getVisibility() == View.VISIBLE) return super.onGenericMotionEvent(event);
         if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getAction() == MotionEvent.ACTION_MOVE) {
-            if (canTouch()) {
+            if (canTouch() && dosKeyboard.getVisibility() != View.VISIBLE) {
                 float x = event.getAxisValue(MotionEvent.AXIS_HAT_X);
                 float y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
                 if (x == 0 && y == 0) {

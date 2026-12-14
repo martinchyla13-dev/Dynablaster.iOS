@@ -14,6 +14,8 @@ android {
 
     defaultConfig {
         applicationId 'com.martinchyla13.dynablaster'
+        applicationIdSuffix '.tv'
+        versionNameSuffix '-tv'
         minSdk 29
         targetSdk 36
         versionCode 7

@@ -1,0 +1,52 @@
+name: DynaBlaster-TV
+on:
+  push:
+    branches: ['tv/dyna-blaster']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Build TV application without game data
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify signature, TV manifest, ABI and SDK
+        run: |
+          set -eo pipefail
+          cp android/app/build/outputs/apk/debug/app-debug.apk DynaBlaster-TV.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose DynaBlaster-TV.apk
+          "$tools/aapt" dump badging DynaBlaster-TV.apk > badging.txt
+          grep -F "package: name='com.martinchyla13.dynablaster.tv'" badging.txt
+          grep -F "sdkVersion:'29'" badging.txt
+          "$tools/aapt" dump xmltree DynaBlaster-TV.apk AndroidManifest.xml > manifest.txt
+          grep -F 'android.intent.category.LEANBACK_LAUNCHER' manifest.txt
+          unzip -Z1 DynaBlaster-TV.apk > paths.txt
+          grep -E '^lib/armeabi-v7a/.*[.]so$' paths.txt
+          sha256sum DynaBlaster-TV.apk > DynaBlaster-TV.sha256
+          cat DynaBlaster-TV.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DynaBlaster-TV
+          path: |
+            DynaBlaster-TV.apk
+            DynaBlaster-TV.sha256
+          if-no-files-found: error
+          retention-days: 30
