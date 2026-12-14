@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   package:
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Retest TV artifact ')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -50,3 +51,92 @@ jobs:
             DynaBlaster-TV.sha256
           if-no-files-found: error
           retention-days: 30
+  first-launch:
+    needs: package
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.package.result == 'skipped') }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select this build or the requested previous run
+        id: source
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          RESULT: ${{ needs.package.result }}
+        run: |
+          run=$GITHUB_RUN_ID
+          if [[ "$RESULT" == skipped ]]; then
+            run=$(echo "$MESSAGE" | head -1 | cut -d' ' -f4)
+            [[ "$run" =~ ^[0-9]+$ ]] || exit 2
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run }}
+          name: DynaBlaster-TV
+      - name: Generate the project's own test data
+        run: |
+          sha256sum -c DynaBlaster-TV.sha256
+          python3 android/tests/build-fixture.py .
+          cat > smoke.sh <<'SMOKE'
+          set -euo pipefail
+          pkg=com.martinchyla13.dynablaster.tv
+          component=$pkg/com.martinchyla13.dynablaster.MainActivity
+          remote=/sdcard/Android/data/$pkg/files/game.zip
+          trap 'adb logcat -d -s TVImport:I AndroidRuntime:E | tail -100' EXIT
+          adb shell getprop ro.product.cpu.abilist
+          adb install DynaBlaster-TV.apk
+          adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$pkg" | grep -F "$pkg"
+          adb shell am start -W -n "$component"
+          sleep 2
+          adb shell am force-stop "$pkg"
+          adb shell mkdir -p "/sdcard/Android/data/$pkg/files"
+          adb push game.zip "$remote.part"
+          adb shell sha256sum "$remote.part" | grep -F "$(sha256sum game.zip | cut -d' ' -f1)"
+          adb shell mv "$remote.part" "$remote"
+          for pass in 1 2; do
+            adb shell am start -W -n "$component"
+            pid=$(adb shell pidof "$pkg" | tr -d '\r')
+            for n in {1..25}; do
+              adb logcat -d --pid="$pid" -s TVImport:I > sample.log
+              if grep -Fq 'Dyna: first frame' sample.log; then break; fi
+              sleep 1
+            done
+            grep -F 'Dyna: first frame' sample.log
+            if [[ "$pass" == 1 ]]; then
+              grep -F 'Dyna: imported' sample.log
+              adb shell rm "$remote"
+            else
+              if grep -Fq 'Dyna: imported' sample.log; then exit 1; fi
+            fi
+            adb shell input gamepad keyevent 108 22 96 97 103
+            sleep 1
+            adb shell uiautomator dump /sdcard/menu.xml
+            adb shell cat /sdcard/menu.xml > menu.xml
+            grep -Fq 'Nastavení' menu.xml || { cat menu.xml; exit 1; }
+            adb shell input keyevent 4
+            adb shell pidof "$pkg" | grep -F "$pid"
+            adb shell am force-stop "$pkg"
+          done
+          echo 'Android 12 TV import, restart and menu passed.'
+          SMOKE
+      - name: Prepare emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 12 first run, subsequent run and controller menu
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash smoke.sh
